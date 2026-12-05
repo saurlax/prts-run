@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { AuthForm } from "@/components/auth/auth-form";
+import { RookMark } from "@/components/prts/rook-mark";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isGitHubAuthConfigured } from "@/lib/auth";
 import { getSession } from "@/lib/session";
@@ -32,7 +33,7 @@ async function AuthContent({ mode, searchParams }: AuthProps) {
       <AuthForm mode={mode} destination={destination} github={oauth} oauthError={typeof params.error === "string" && Boolean(params.error)} />
       <p className="mt-4 text-center text-sm text-muted-foreground">
         {mode === "login" ? "还没有账号？" : "已有账号？"}
-        <Link href={next ? { pathname: switchPath, query: { next } } : switchPath} className="text-foreground underline underline-offset-4 hover:text-primary">{mode === "login" ? "注册" : "登录"}</Link>
+        <Link href={next ? { pathname: switchPath, query: { next } } : switchPath} className="text-signal underline underline-offset-4 hover:text-primary">{mode === "login" ? "注册" : "登录"}</Link>
       </p>
     </>
   );
@@ -40,10 +41,13 @@ async function AuthContent({ mode, searchParams }: AuthProps) {
 
 export function AuthPage(props: AuthProps) {
   return (
-    <div className="mx-auto flex w-full max-w-sm flex-col px-4 pt-12 pb-16 sm:pt-20">
-      <p className="prts-kicker">AUTHENTICATION // OPERATOR</p>
-      <h1 className="mt-3 text-2xl font-semibold tracking-tight">{props.mode === "login" ? "登录" : "注册"} PRTS.RUN</h1>
-      <p className="mt-2 text-sm text-muted-foreground">登录后可创建 Agent、签发 API Token 并提交评测。</p>
+    <div className="prts-page-enter mx-auto flex min-h-[calc(100dvh-9rem)] w-full max-w-[432px] flex-col justify-center px-4 py-9 sm:py-12">
+      <div className="text-center">
+        <RookMark size="lg" className="mx-auto mb-4" />
+        <div aria-hidden><p className="prts-display">STRONGHOLD PROTOCOL</p><p className="prts-display mt-1 text-primary">{props.mode === "login" ? "ALLIANCE" : "ENLIST"}</p></div>
+        <h1 className="mt-4 text-[2rem] leading-tight font-extrabold">{props.mode === "login" ? "登录" : "注册"} PRTS.RUN</h1>
+        <p className="mt-2 text-sm text-muted-foreground">登录后可创建 Agent、签发 API Token 并提交评测。</p>
+      </div>
       <Suspense fallback={<div className="prts-frame mt-6 space-y-4 p-5 sm:p-6" aria-busy="true"><span className="sr-only">加载表单</span>{Array.from({ length: props.mode === "login" ? 4 : 5 }, (_, index) => <Skeleton key={index} className="h-10" />)}</div>}>
         <AuthContent {...props} />
       </Suspense>

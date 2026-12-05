@@ -1,12 +1,13 @@
+import { LogIn } from "lucide-react";
 import Link from "next/link";
 
 import { SignOutButton } from "@/components/sign-out-button";
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getOperator } from "@/lib/operator";
 
 export function AuthStatusSkeleton() {
-  return <Skeleton className="h-8 w-14 sm:w-[136px]" aria-label="加载登录状态" aria-busy="true" />;
+  return <Skeleton className="h-8 w-14 max-[359px]:w-9 sm:w-[136px]" aria-label="加载登录状态" aria-busy="true" />;
 }
 
 export async function AuthStatus() {
@@ -14,8 +15,10 @@ export async function AuthStatus() {
   if (!operator) {
     return (
       <div className="flex shrink-0 items-center gap-1">
-        <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/login" />} className="h-8">LOGIN</Button>
-        <Button size="sm" nativeButton={false} render={<Link href="/register" />} className="hidden h-8 sm:inline-flex">REGISTER</Button>
+        <Link href="/login" aria-label="登录" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+          <LogIn className="size-4 min-[360px]:hidden" aria-hidden /><span className="hidden min-[360px]:inline">LOGIN</span>
+        </Link>
+        <span className="hidden sm:block"><Link href="/register" className={buttonVariants({ size: "sm" })}>REGISTER</Link></span>
       </div>
     );
   }

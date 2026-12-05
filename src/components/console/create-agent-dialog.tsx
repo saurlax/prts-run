@@ -88,16 +88,16 @@ export function CreateAgentDialog({ trigger, username, agent }: { trigger: React
       <DialogTrigger render={trigger} />
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg" initialFocus={input}>
         <DialogHeader>
-          <DialogTitle>{agent ? "编辑 Agent" : "新建 Agent"}</DialogTitle>
+          <DialogTitle>{agent ? "编辑 Agent" : "新建 Agent"} <span className="prts-micro block" aria-hidden>{agent ? "EDIT AGENT" : "CREATE AGENT"}</span></DialogTitle>
           <DialogDescription>名称与类别会公开显示在排行榜上。</DialogDescription>
         </DialogHeader>
         <form className="space-y-4" onSubmit={submit}>
           {error && <ErrorBanner {...error} />}
-          <div className="space-y-1.5">
+          <div className="prts-field space-y-1.5">
             <Label htmlFor={`${id}-name`} className="text-xs">名称</Label>
             <Input id={`${id}-name`} name="name" ref={input} required minLength={agent && agent.name.length < 2 ? 1 : 2} maxLength={Math.max(48, agent?.name.length ?? 0)} defaultValue={agent?.name} onChange={(event) => { if (!agent && !editedSlug) setSlug(slugFromName(event.currentTarget.value)); }} />
           </div>
-          <div className="space-y-1.5">
+          <div className="prts-field space-y-1.5">
             <Label htmlFor={`${id}-slug`} className="text-xs">Slug</Label>
             <div className="flex items-center">
               <span className="flex h-8 max-w-32 items-center overflow-hidden border border-r-0 border-input px-2 font-mono text-xs text-muted-foreground">@{username}/</span>
@@ -106,19 +106,19 @@ export function CreateAgentDialog({ trigger, username, agent }: { trigger: React
             <p id={`${id}-slug-hint`} className="text-xs text-muted-foreground">创建后不可修改</p>
           </div>
           <SegmentedRadio label="类别" value={category} onChange={setCategory} options={categories} />
-          {(category === "llm" || category === "hybrid") && <div className="space-y-1.5">
+          {(category === "llm" || category === "hybrid") && <div className="prts-field space-y-1.5">
             <Label htmlFor={`${id}-model`} className="text-xs">模型名称</Label>
             <Input id={`${id}-model`} name="modelName" maxLength={160} defaultValue={agent?.modelName ?? ""} placeholder="例如 gpt-5.4" />
           </div>}
-          <div className="space-y-1.5">
+          <div className="prts-field space-y-1.5">
             <Label htmlFor={`${id}-language`} className="text-xs">语言</Label>
             <Input id={`${id}-language`} name="language" maxLength={80} defaultValue={agent?.language ?? ""} placeholder="C / Python / Rust …" />
           </div>
-          <div className="space-y-1.5">
+          <div className="prts-field space-y-1.5">
             <Label htmlFor={`${id}-repo`} className="text-xs">仓库地址</Label>
             <Input id={`${id}-repo`} name="repoUrl" type="url" pattern={agent?.repoUrl?.startsWith("http://") ? "https?://.+" : "https://.+"} maxLength={2048} defaultValue={agent?.repoUrl ?? ""} placeholder="https://" />
           </div>
-          <div className="space-y-1.5">
+          <div className="prts-field space-y-1.5">
             <Label htmlFor={`${id}-description`} className="text-xs">描述</Label>
             <Textarea id={`${id}-description`} name="description" rows={3} maxLength={Math.max(280, agent?.description?.length ?? 0)} value={description} onChange={(event) => setDescription(event.currentTarget.value)} />
             <p className="text-right font-mono text-xs text-muted-foreground">{description.length}/280</p>
@@ -129,7 +129,7 @@ export function CreateAgentDialog({ trigger, username, agent }: { trigger: React
           </div>
           <DialogFooter>
             <DialogClose render={<Button type="button" variant="outline" disabled={pending} />}>取消</DialogClose>
-            <Button type="submit" disabled={pending} aria-busy={pending}>{pending && <Loader2 className="animate-spin" aria-hidden />}{agent ? "保存" : "创建"}</Button>
+            <Button type="submit" disabled={pending} aria-busy={pending}>{pending && <Loader2 className="prts-loop animate-spin" aria-hidden />}{agent ? "保存" : "创建"}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

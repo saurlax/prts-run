@@ -4,6 +4,7 @@ import { Menu, X } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { useRef, useState } from "react";
 
+import { RookMark } from "@/components/prts/rook-mark";
 import { NavLinks } from "@/components/nav-links";
 import { Button } from "@/components/ui/button";
 
@@ -16,7 +17,7 @@ export function MobileMenu() {
   if (openOn !== null && !open) setOpenOn(null);
 
   return (
-    <div className="md:hidden" onKeyDown={(event) => {
+    <div className="lg:hidden" onKeyDown={(event) => {
       if (event.key === "Escape" && open) {
         setOpenOn(null);
         trigger.current?.focus();
@@ -26,8 +27,9 @@ export function MobileMenu() {
         {open ? <X aria-hidden /> : <Menu aria-hidden />}
       </Button>
       {open && (
-        <div id="mobile-nav" className="absolute inset-x-0 top-full border-b bg-background">
+        <div id="mobile-nav" className="prts-drawer prts-panel absolute top-full right-0 w-full max-w-xs p-4">
           <NavLinks mobile onNavigate={() => setOpenOn(null)} />
+          <div className="prts-micro mt-4 flex items-center gap-2 border-t px-4 pt-3"><RookMark size="sm" /> PRTS.RUN · sp-ai/1</div>
         </div>
       )}
     </div>

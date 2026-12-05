@@ -1,6 +1,6 @@
 "use client";
 
-import { Eye, EyeOff, Loader2 } from "lucide-react";
+import { ChevronsRight, Eye, EyeOff, Loader2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { z } from "zod";
 
@@ -103,38 +103,40 @@ export function AuthForm({ mode, destination, github, oauthError }: { mode: "log
   }
 
   return (
-    <div className="prts-frame mt-6 p-5 sm:p-6">
+    <div className="prts-panel prts-reveal mt-6 p-5 sm:p-6">
+      <span className="prts-sweep" aria-hidden />
       {error && <div className="mb-5"><ErrorBanner title={errors[error][0]} description={errors[error][1]} /></div>}
-      <Button type="button" size="lg" className="w-full max-sm:h-11" disabled={!github || pending !== null} onClick={signInWithGitHub} aria-describedby={!github ? "oauth-disabled" : undefined}>
-        {pending === "github" ? <Loader2 className="animate-spin" aria-hidden /> : <GitHubMark />}使用 GitHub 继续
+      <Button type="button" size="lg" variant="outline" aria-busy={pending === "github"} className="w-full max-sm:h-11" disabled={!github || pending !== null} onClick={signInWithGitHub} aria-describedby={!github ? "oauth-disabled" : undefined}>
+        {pending === "github" ? <Loader2 className="prts-loop animate-spin" aria-hidden /> : <GitHubMark />}使用 GitHub 继续
       </Button>
       {!github && <p id="oauth-disabled" className="mt-2 mb-5 text-xs text-muted-foreground">GitHub 登录尚未配置，请使用邮箱继续。</p>}
-      {github && <div className="my-5 flex items-center gap-3"><Separator className="flex-1" /><span className="font-mono text-[11px] tracking-[0.14em] text-muted-foreground">OR EMAIL</span><Separator className="flex-1" /></div>}
+      {github && <div className="my-5 flex items-center gap-3"><Separator className="flex-1" /><span className="prts-micro">OR EMAIL</span><Separator className="flex-1" /></div>}
       <form noValidate onSubmit={submit} className="space-y-4">
         {!login && <div className="space-y-1.5">
-          <Label htmlFor="auth-name" className="text-xs">用户名</Label>
-          <Input id="auth-name" name="name" className="h-10" autoComplete="username" required maxLength={24} aria-invalid={Boolean(fields.name)} aria-describedby={fields.name ? "auth-name-error" : "auth-name-hint"} />
+          <Label htmlFor="auth-name" className="text-xs">用户名 <span className="prts-micro" aria-hidden>USERNAME</span></Label>
+          <div className="prts-field"><Input id="auth-name" name="name" className="h-10" autoComplete="username" required maxLength={24} aria-invalid={Boolean(fields.name)} aria-describedby={fields.name ? "auth-name-error" : "auth-name-hint"} /></div>
           <p id="auth-name-hint" className="text-xs text-muted-foreground">公开显示在排行榜上</p>
-          {fields.name && <p id="auth-name-error" role={firstInvalid === "name" ? "alert" : undefined} className="text-xs text-destructive">{fields.name}</p>}
+          {fields.name && <p id="auth-name-error" role={firstInvalid === "name" ? "alert" : undefined} className="text-xs text-alert-text">{fields.name}</p>}
         </div>}
         <div className="space-y-1.5">
-          <Label htmlFor="auth-email" className="text-xs">邮箱</Label>
-          <Input id="auth-email" name="email" type="email" className="h-10" autoComplete="email" required aria-invalid={Boolean(fields.email)} aria-describedby={fields.email ? "auth-email-error" : undefined} />
-          {fields.email && <p id="auth-email-error" role={firstInvalid === "email" ? "alert" : undefined} className="text-xs text-destructive">{fields.email}</p>}
+          <Label htmlFor="auth-email" className="text-xs">邮箱 <span className="prts-micro" aria-hidden>EMAIL</span></Label>
+          <div className="prts-field"><Input id="auth-email" name="email" type="email" className="h-10" autoComplete="email" required aria-invalid={Boolean(fields.email)} aria-describedby={fields.email ? "auth-email-error" : undefined} /></div>
+          {fields.email && <p id="auth-email-error" role={firstInvalid === "email" ? "alert" : undefined} className="text-xs text-alert-text">{fields.email}</p>}
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="auth-password" className="text-xs">密码</Label>
-          <div className="relative">
+          <Label htmlFor="auth-password" className="text-xs">密码 <span className="prts-micro" aria-hidden>PASSWORD</span></Label>
+          <div className="prts-field">
             <Input id="auth-password" name="password" type={showPassword ? "text" : "password"} className="h-10 pr-11" autoComplete={login ? "current-password" : "new-password"} required maxLength={login ? undefined : 128} aria-invalid={Boolean(fields.password)} aria-describedby={fields.password ? "auth-password-error" : login ? undefined : "auth-password-hint"} />
             <Button type="button" variant="ghost" size="icon-sm" className="absolute top-1 right-1 size-8" aria-label={showPassword ? "隐藏密码" : "显示密码"} aria-pressed={showPassword} onClick={() => setShowPassword(!showPassword)}>{showPassword ? <EyeOff aria-hidden /> : <Eye aria-hidden />}</Button>
           </div>
           {!login && <p id="auth-password-hint" className="text-xs text-muted-foreground">至少 8 位</p>}
-          {fields.password && <p id="auth-password-error" role={firstInvalid === "password" ? "alert" : undefined} className="text-xs text-destructive">{fields.password}</p>}
+          {fields.password && <p id="auth-password-error" role={firstInvalid === "password" ? "alert" : undefined} className="text-xs text-alert-text">{fields.password}</p>}
         </div>
-        <Button type="submit" size="lg" variant={github ? "outline" : "default"} className="w-full max-sm:h-11" disabled={pending !== null} aria-busy={pending === "email"}>
-          {pending === "email" ? <><Loader2 className="animate-spin" aria-hidden />验证中…</> : login ? "登录" : "创建账号"}
+        <Button type="submit" size="lg" className="w-full max-sm:h-11" disabled={pending !== null} aria-busy={pending === "email"}>
+          {pending === "email" ? <><Loader2 className="prts-loop animate-spin" aria-hidden />验证中…</> : <>{login ? "登录" : "创建账号"} <ChevronsRight data-icon="inline-end" aria-hidden /></>}
         </Button>
       </form>
+      <p className="prts-micro mt-5 border-t pt-3 text-center">SECURE CHANNEL · BETTER AUTH</p>
     </div>
   );
 }

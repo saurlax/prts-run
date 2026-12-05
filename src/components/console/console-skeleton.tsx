@@ -7,6 +7,8 @@ export function ConsoleSkeleton() {
   return (
     <div aria-busy="true">
       <span className="sr-only">加载中</span>
+      <span className="prts-busy-bar prts-loop mt-4" aria-hidden />
+      <p className="prts-micro mt-2" aria-hidden>ESTABLISHING LINK…</p>
       <TelemetryStrip items={consoleMetrics.map((label) => [label, null])} />
       <div className="mt-8 grid gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
         <div className="prts-frame self-start">
