@@ -21,7 +21,7 @@ async function ConsoleContent({ searchParams }: Pick<PageProps<"/console">, "sea
   const [params, agents, suites, counts, now] = await Promise.all([searchParams, listAgents(user.id), listSuites(), getConsoleCounts(user.id), getRequestTime()]);
   const selected = agents.find(({ slug }) => slug === params.agent) ?? agents[0];
   const tokens = selected ? await listTokens(user.id, selected.id) : [];
-  const apiUrl = new URL(process.env.NEXT_PUBLIC_APP_URL || "https://prts.run").origin;
+  const apiUrl = new URL(process.env.BETTER_AUTH_URL || "https://prts.run").origin;
   const metrics = [agents.length, [...counts.tokenCounts.values()].reduce((sum, total) => sum + total, 0), counts.rankedRuns, suites.length];
 
   return (
