@@ -32,16 +32,20 @@ async function dispatch({ operation, sessionId, input, engineCommit }) {
   try {
     if (operation === 'create') {
       const { mode = 'solo', difficulty = 'NORMAL', protocolMode = 'direct', seed,
-        includeDigest = true, maxIntents = 64, stepTimeoutMs = 30_000 } = input;
+        digestMode: requestedMode, includeDigest, maxIntents = 64, stepTimeoutMs = 30_000 } = input;
       if (!Number.isInteger(seed) || seed < -(2 ** 31) || seed > 0xffffffff ||
-          !['direct', 'plan'].includes(protocolMode) || typeof includeDigest !== 'boolean' ||
+          !['direct', 'plan'].includes(protocolMode) ||
+          (requestedMode !== undefined && !['compact', 'full', 'none'].includes(requestedMode)) ||
+          (includeDigest !== undefined && (typeof includeDigest !== 'boolean' ||
+            (requestedMode !== undefined && includeDigest !== (requestedMode !== 'none')))) ||
           !Number.isInteger(maxIntents) || maxIntents < 1 || maxIntents > 256 ||
           !Number.isInteger(stepTimeoutMs) || stepTimeoutMs < 1 || stepTimeoutMs > 2 ** 31 - 1) {
         throw new EngineError(400, 'invalid_input', 'Invalid session settings.');
       }
+      const digestMode = requestedMode ?? (includeDigest === undefined ? 'compact' : includeDigest ? 'full' : 'none');
       const modeId = modeFor(mode, difficulty);
       const session = new Session(sessionId, { gameVersion: toolVersion, mode, difficulty, modeId, seed,
-        protocolMode, includeDigest, maxIntents, stepTimeoutMs }, data, engineCommit);
+        protocolMode, digestMode, includeDigest: digestMode !== 'none', maxIntents, stepTimeoutMs }, data, engineCommit);
       sessions.set(sessionId, session);
       return await session.start();
     }

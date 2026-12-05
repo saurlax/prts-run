@@ -3,6 +3,9 @@ import { z } from "zod";
 import type { Match } from "@/db/schema";
 import { ApiError } from "@/lib/api-response";
 
+export const DIGEST_MODES = ["compact", "full", "none"] as const;
+export type DigestMode = (typeof DIGEST_MODES)[number];
+
 const tokenCount = z.int32().nonnegative();
 const usage = z.strictObject({
   inputTokens: tokenCount.optional(),
@@ -102,10 +105,11 @@ const knowledgeTtlMs = 10 * 60_000;
 const knowledgeCache = new Map<string, { result: Promise<KnowledgePack>; expiresAt: number }>();
 
 export const evalEngine = {
-  start(match: Match, includeDigest: boolean, maxIntents: number, stepTimeoutMs: number) {
+  start(match: Match, digestMode: DigestMode, maxIntents: number, stepTimeoutMs: number) {
     return engineRequest<EngineStart>("sessions", "POST", {
       sessionId: match.id, gameVersion: match.gameVersion, mode: match.gameMode, difficulty: match.difficulty,
-      seed: match.seed, protocolMode: match.protocolMode, includeDigest, maxIntents, stepTimeoutMs,
+      seed: match.seed, protocolMode: match.protocolMode, digestMode, includeDigest: digestMode !== "none",
+      maxIntents, stepTimeoutMs,
     });
   },
   advance(id: string, reply: EvalReply) {

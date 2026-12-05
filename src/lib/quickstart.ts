@@ -1,6 +1,16 @@
-export const prepBatchExample = {
+export const prepBuyBatchExample = {
   v: "sp-ai/1", id: "ai-2",
-  intents: [{ t: "g.buy", slot: 0 }, { t: "g.buy", slot: 1 }, { t: "g.ready", ready: true }],
+  intents: [{ t: "g.buy", slot: 0 }, { t: "g.buy", slot: 1 }, { t: "g.levelUp" }],
+  done: false,
+};
+
+export const prepDeployBatchExample = {
+  v: "sp-ai/1", id: "ai-3",
+  intents: [
+    { t: "g.move", uid: "u12", to: { area: "board", row: 10, col: 4 }, dir: "RIGHT" },
+    { t: "g.equip", itemUid: "u13", targetUid: "u12" },
+    { t: "g.ready", ready: true },
+  ],
   done: true,
 };
 

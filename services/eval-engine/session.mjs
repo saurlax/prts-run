@@ -10,6 +10,7 @@ import { PullTransport } from './pull-transport.mjs';
 const invalid = (message, details) => new EngineError(422, 'invalid_action', message, details);
 const maxSteps = 4096;
 const forbidden = () => { throw new Error('Evaluated seat attempted a built-in decision'); };
+const compactActionScope = 'Compact shortcuts (board g.move shortcuts omitted; use digest.deployTargets with raw { t: "g.move", uid, to: { area: "board", row, col }, dir } to deploy or move operators). IDs last only for this observation, and a buy/reward ID fails with STALE_ACTION once an earlier action changed its slot.';
 
 export class Session {
   constructor(id, settings, data, engineCommit) {
@@ -78,8 +79,35 @@ export class Session {
       knowledgeVersion: external.knowledge.version, observation: this.view() };
   }
 
+  compactView() {
+    const source = this.observation;
+    if (this.compact?.source === source) return this.compact;
+    const actions = [];
+    const upstreamIds = new Map();
+    const targets = new Map();
+    for (const action of source.digest.actions) {
+      const { intent } = action;
+      if (intent?.t === 'g.move' && intent?.to?.area === 'board') {
+        const { row, col } = intent.to;
+        if (!targets.has(intent.uid)) targets.set(intent.uid, new Map());
+        targets.get(intent.uid).set(`${row},${col}`, [row, col]);
+        continue;
+      }
+      const id = `a${actions.length + 1}`;
+      upstreamIds.set(id, action.id);
+      actions.push({ ...action, id });
+    }
+    const digest = { ...source.digest, actions, actionScope: compactActionScope };
+    if (source.context.kind === 'prep') {
+      digest.deployTargets = Array.from(targets, ([uid, tiles]) => ({ uid, tiles: [...tiles.values()] }));
+    }
+    this.compact = { source, observation: { ...source, digest }, upstreamIds };
+    return this.compact;
+  }
+
   view() {
-    if (this.settings.includeDigest) return this.observation;
+    if (this.settings.digestMode === 'full') return this.observation;
+    if (this.settings.digestMode === 'compact') return this.compactView().observation;
     const { digest, ...observation } = this.observation;
     void digest;
     return observation;
@@ -94,6 +122,7 @@ export class Session {
 
   async advance() {
     this.observation = null;
+    this.compact = null;
     const { match, scheduler, transport } = this;
     for (let step = 0; step < 100_000; step++) {
       this.checkEngine();
@@ -116,8 +145,11 @@ export class Session {
     const observation = this.observation;
     if (reply?.id !== observation.id) throw new EngineError(409, 'stale_decision', 'The decision ID is out of date.');
     const shortcuts = new Map(observation.digest.actions.map(({ id, intent }) => [id, intent]));
+    const upstreamIds = this.settings.digestMode === 'compact' ? this.compactView().upstreamIds : null;
+    const upstreamId = id => upstreamIds ? upstreamIds.get(id) : id;
     if (this.settings.protocolMode === 'plan') {
-      const choice = shortcuts.get(reply.plan?.choice);
+      const choiceId = upstreamId(reply.plan?.choice);
+      const choice = shortcuts.get(choiceId);
       const { done, ...planReply } = reply;
       if (reply.v !== 'sp-ai/1' || (done !== undefined && done !== true) ||
           !Object.keys(planReply).every(key => ['v', 'id', 'plan', 'usage', 'note'].includes(key)) ||
@@ -125,15 +157,16 @@ export class Session {
           (reply.plan.choice && (!choice || !['g.band', 'g.bandSkip', 'g.choice', 'g.offer', 'g.reward'].includes(choice.t)))) {
         throw invalid('The reply must contain a valid sp-ai/1 plan and an available choice.');
       }
-      return planReply;
+      return choiceId === undefined ? planReply : { ...planReply, plan: { ...reply.plan, choice: choiceId } };
     }
     if (!validAIReply(reply, observation.id, observation.context.remaining)) throw invalid('Invalid sp-ai/1 reply for this decision.');
     const intents = reply.intents.map((action, index) => {
-      const intent = typeof action === 'string' ? shortcuts.get(action) : action;
+      const actionId = typeof action === 'string' ? upstreamId(action) : undefined;
+      const intent = typeof action === 'string' ? shortcuts.get(actionId) : action;
       if (validateC2S(intent) !== null || !AI_ACTIONS[observation.context.kind].includes(intent?.t)) {
         throw invalid('Invalid intent for this decision.', { index });
       }
-      if (typeof action === 'string') return action;
+      if (typeof action === 'string') return actionId;
       // The upstream decoder ignores extra fields. Persist just the gameplay fields.
       const fields = Object.keys(C2S[intent.t]).filter(key => key !== '$optional' && Object.hasOwn(intent, key));
       const normalized = Object.fromEntries(fields.map(key => [key, intent[key]]));
@@ -178,10 +211,12 @@ export class Session {
       if (!(error instanceof EngineError) || error.status !== 422) throw error;
       // Upstream applies a batch sequentially. Rebuild accepted history so a rejected batch is atomic.
       const observation = this.observation;
+      const compact = this.compact;
       this.dispose();
       await this.start();
       for (const action of this.actions) await this.apply(action);
       this.observation = observation;
+      this.compact = compact;
       throw error;
     }
     const { usage, note, ...action } = reply;
