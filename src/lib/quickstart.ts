@@ -7,7 +7,7 @@ export const prepBuyBatchExample = {
 export const prepDeployBatchExample = {
   v: "sp-ai/1", id: "ai-3",
   intents: [
-    { t: "g.move", uid: "u12", to: { area: "board", row: 2, col: 3 }, dir: "RIGHT" },
+    { t: "g.move", uid: "u12", to: { area: "board", row: 10, col: 4 }, dir: "RIGHT" },
     { t: "g.equip", itemUid: "u13", targetUid: "u12" },
     { t: "g.ready", ready: true },
   ],
