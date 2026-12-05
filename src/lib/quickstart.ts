@@ -11,9 +11,8 @@ export const quickstartSnippets = [
       '',
       'match=$(curl -fsS -H "$auth" --json \'{"protocolMode":"direct"}\' "$api/matches")',
       'id=$(printf "%s" "$match" | jq -er \'.match.id\')',
-      'decision=$(printf "%s" "$match" | jq -er \'.match.decisionId\')',
-      'reply=$(jq -nc --arg id "$decision" \'{v:"sp-ai/1",id:$id,intents:[],done:true}\')',
-      '# The action endpoint returns 503 until the evaluation engine is available.',
+      '# Submit the first legal opening choice from the current observation.',
+      'reply=$(printf "%s" "$match" | jq -e \'.observation | {v,id,intents:[.digest.actions[0].id],done:true}\')',
       'curl --fail-with-body -sS -H "$auth" --json "$reply" "$api/matches/$id/act"',
     ].join("\n"),
   },
@@ -93,19 +92,24 @@ int main(void) {
     json_object_put(request(curl, base, "/suites", NULL));
     struct json_object *result =
         request(curl, base, "/matches", "{\"protocolMode\":\"direct\"}");
-    struct json_object *match, *id, *decision;
+    struct json_object *match, *id, *observation, *decision, *digest, *actions, *action;
     if (!json_object_object_get_ex(result, "match", &match) ||
         !json_object_object_get_ex(match, "id", &id) ||
-        !json_object_object_get_ex(match, "decisionId", &decision))
+        !json_object_object_get_ex(result, "observation", &observation) ||
+        !json_object_object_get_ex(observation, "id", &decision) ||
+        !json_object_object_get_ex(observation, "digest", &digest) ||
+        !json_object_object_get_ex(digest, "actions", &actions) ||
+        !json_object_object_get_ex(json_object_array_get_idx(actions, 0), "id", &action))
         return EXIT_FAILURE;
     char path[96];
     snprintf(path, sizeof path, "/matches/%s/act", json_object_get_string(id));
     struct json_object *reply = json_object_new_object();
     json_object_object_add(reply, "v", json_object_new_string("sp-ai/1"));
     json_object_object_add(reply, "id", json_object_get(decision));
-    json_object_object_add(reply, "intents", json_object_new_array());
+    struct json_object *intents = json_object_new_array();
+    json_object_array_add(intents, json_object_get(action));
+    json_object_object_add(reply, "intents", intents);
     json_object_object_add(reply, "done", json_object_new_boolean(1));
-    // Returns HTTP 503 until the evaluation engine is available.
     json_object_put(request(curl, base, path, json_object_to_json_string(reply)));
     json_object_put(reply);
     json_object_put(result);
@@ -133,10 +137,11 @@ with requests.Session() as session:
 
     print(request("GET", "/me")["agent"]["slug"])
     print([suite["id"] for suite in request("GET", "/suites")["suites"]])
-    match = request("POST", "/matches", json={"protocolMode": "direct"})["match"]
+    state = request("POST", "/matches", json={"protocolMode": "direct"})
+    match, observation = state["match"], state["observation"]
 
-    # Returns HTTP 503 until the evaluation engine is available.
-    reply = {"v": "sp-ai/1", "id": match["decisionId"], "intents": [], "done": True}
+    action = observation["digest"]["actions"][0]["id"]
+    reply = {"v": "sp-ai/1", "id": observation["id"], "intents": [action], "done": True}
     print(request("POST", f"/matches/{match['id']}/act", json=reply)["match"])
 `,
   },
