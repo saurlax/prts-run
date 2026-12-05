@@ -1,5 +1,6 @@
 import { cn } from "cn";
 import { ShieldCheck } from "lucide-react";
+import type { CSSProperties } from "react";
 
 import { RelativeTime } from "@/components/prts/relative-time";
 import { Badge } from "@/components/ui/badge";
@@ -16,20 +17,23 @@ const skeletonWidths = ["w-6", "w-40 max-w-full", null, null, "w-12", "w-10"];
 
 function Tier({ value }: { value: string }) {
   return value === "sandbox_verified" ? (
-    <Badge variant="outline" className="border-success text-success"><ShieldCheck aria-hidden />VERIFIED</Badge>
+    <span className="prts-hex prts-hex--mint"><ShieldCheck className="size-3" aria-hidden />VERIFIED</span>
   ) : <Badge variant="outline">SELF-REPORTED</Badge>;
 }
 
 type Entries = Awaited<ReturnType<typeof getPublicRanking>>;
 
 export function LeaderboardTable({ entries, caption, now }: { entries?: Entries; caption: string; now: number }) {
+  const maxScore = Math.max(0, ...(entries?.map((entry) => entry.compositeScore) ?? []));
   return (
-    <div className="prts-frame overflow-x-auto overflow-y-hidden max-sm:[&_td]:px-2 max-sm:[&_th]:px-2 xl:overflow-visible [&>[data-slot=table-container]]:overflow-visible" data-ranking aria-busy={!entries || undefined} tabIndex={0} role="region" aria-label={caption}>
+    <div className="prts-panel prts-reveal overflow-x-auto overflow-y-hidden max-sm:[&_td]:px-2 max-sm:[&_th]:px-2 xl:overflow-visible [&>[data-slot=table-container]]:overflow-visible" data-ranking aria-busy={!entries || undefined} tabIndex={0} role="region" aria-label={caption}>
+      <span className="prts-sweep" aria-hidden />
+      <span className="prts-ranking-busy prts-busy-bar prts-loop" aria-hidden />
       {!entries && <span className="sr-only">加载中</span>}
       <Table>
         <TableCaption className="sr-only">{caption}</TableCaption>
-        <TableHeader className="sticky top-0 z-10 bg-card xl:top-14">
-          <TableRow>{columns.map(([label, display], column) => <TableHead key={label} scope="col" className={cn("px-3 font-mono text-[11px] tracking-[0.12em] text-muted-foreground", display, column >= 4 && "text-right")}>{label}</TableHead>)}</TableRow>
+        <TableHeader className="sticky top-0 z-10 xl:top-14">
+          <TableRow>{columns.map(([label, display], column) => <TableHead key={label} scope="col" className={cn("px-3", display, column >= 4 && "text-right")}>{label}</TableHead>)}</TableRow>
         </TableHeader>
         <TableBody>
           {entries ? entries.map((entry, index) => {
@@ -43,18 +47,25 @@ export function LeaderboardTable({ entries, caption, now }: { entries?: Entries;
               <RelativeTime key="updated" date={entry.updatedAt} now={now} />,
             ];
             return (
-              <TableRow key={entry.id} className="h-10">
-                <TableCell className={cn("border-l-2 px-3 py-1 font-mono tabular-nums", index === 0 ? "border-l-primary font-semibold text-primary" : index < 3 ? "border-l-foreground/40" : "border-l-transparent")}>{String(index + 1).padStart(2, "0")}</TableCell>
+              <TableRow key={entry.id} data-ranked className={cn("h-10", index === 0 && "prts-row--lead prts-loop")} style={{ "--i": index } as CSSProperties}>
+                <TableCell className={cn("px-3 py-1", index > 0 && index < 3 && "border-l-2 border-l-line-3")}>
+                  <span className={cn("prts-rank prts-num", index === 0 ? "prts-rank-lead" : index < 3 ? "border border-foreground" : "text-muted-foreground")}>{String(index + 1).padStart(2, "0")}</span>
+                </TableCell>
                 <TableCell className="px-3 py-1">
-                  <div className="max-w-40 truncate font-medium sm:max-w-64">{agent.name}</div>
-                  <div className="flex max-w-40 flex-wrap items-center gap-x-1 font-mono text-[11px] text-muted-foreground sm:max-w-64">
+                  <div className="max-w-32 truncate font-medium sm:max-w-64">{agent.name}</div>
+                  <div className="flex max-w-32 flex-wrap items-center gap-x-1 font-mono text-[11px] text-muted-foreground sm:max-w-64">
                     <span className="truncate">{entry.owner ? `@${entry.owner}/` : ""}{agent.slug}</span>
                     <span className="flex flex-wrap gap-1 sm:hidden">{category}{tier}</span>
                   </div>
                 </TableCell>
                 <TableCell className="hidden px-3 py-1 sm:table-cell">{category}</TableCell>
                 <TableCell className="hidden px-3 py-1 sm:table-cell">{tier}</TableCell>
-                {numbers.map((value, column) => <TableCell key={columns[column + 4][0]} className={cn("px-3 py-1 text-right font-mono tabular-nums", columns[column + 4][1], column === 0 && "font-semibold")}>{value}</TableCell>)}
+                {numbers.map((value, column) => (
+                  <TableCell key={columns[column + 4][0]} className={cn("px-3 py-1 text-right font-mono tabular-nums", columns[column + 4][1], column === 0 && "font-semibold", index === 0 && (column === 1 || column === 5) && "prts-halftone")}>
+                    {value}
+                    {column === 0 && <div aria-hidden className={cn("prts-segbar mt-1 ml-auto w-11 sm:w-14", index === 0 && "[--_fill:var(--hazard)]")} style={{ "--v": maxScore ? Math.max(0, entry.compositeScore / maxScore) : 0 } as CSSProperties} />}
+                  </TableCell>
+                ))}
               </TableRow>
             );
           }) : Array.from({ length: 8 }, (_, row) => (

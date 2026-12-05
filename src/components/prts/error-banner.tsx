@@ -6,17 +6,23 @@ import { useEffect, useRef } from "react";
 
 export function ErrorBanner({ title, description, variant = "destructive" }: { title: string; description: string; variant?: "destructive" | "warning" }) {
   const ref = useRef<HTMLDivElement>(null);
+  const warning = variant === "warning";
   useEffect(() => {
     if (variant === "destructive") ref.current?.focus();
   }, [title, description, variant]);
 
   return (
     <div ref={ref} role="alert" tabIndex={-1} className={cn(
-      "flex gap-3 border border-l-2 px-3 py-2.5 text-sm",
-      variant === "warning" ? "border-warning/50 border-l-warning bg-warning/10" : "border-destructive/40 border-l-destructive bg-destructive/10",
+      "prts-error prts-hazard-edge flex gap-2 border py-2.5 pr-3 pl-4 text-sm",
+      warning ? "border-hazard/50 bg-hazard/10 text-hazard-text" : "border-alert/40 bg-alert/10 text-alert-text",
     )}>
-      <TriangleAlert className={cn("mt-0.5 size-4 shrink-0", variant === "warning" ? "text-warning" : "text-destructive")} aria-hidden />
-      <div><p className={cn("font-medium", variant === "destructive" && "text-destructive")}>{title}</p><p className="mt-0.5 text-foreground/80">{description}</p></div>
+      <span className={cn("prts-hazard-strip", !warning && "prts-alert-stripe")} aria-hidden />
+      <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+      <div>
+        <p className="font-semibold">{title}</p>
+        <p className="prts-micro mt-0.5" aria-hidden>{warning ? "CAUTION" : "SIGNAL LOST"}</p>
+        <p className="mt-1 text-foreground">{description}</p>
+      </div>
     </div>
   );
 }

@@ -40,15 +40,15 @@ export function ConfirmDialog({ trigger, title, description, action, endpoint, r
       setOpen(next);
     }}>
       <AlertDialogTrigger render={trigger} />
-      <AlertDialogContent initialFocus={cancel} className="max-w-[calc(100%-2rem)] border border-border shadow-2xl shadow-black/40">
+      <AlertDialogContent initialFocus={cancel}>
         <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogTitle>{title} <span className="prts-micro block" aria-hidden>CONFIRM ACTION</span></AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         {error && <ErrorBanner {...error} />}
         <AlertDialogFooter>
           <AlertDialogCancel ref={cancel} disabled={pending}>取消</AlertDialogCancel>
-          <AlertDialogAction type="button" variant="destructive" disabled={pending} aria-busy={pending} onClick={confirm}>{pending && <Loader2 className="animate-spin" aria-hidden />}{action}</AlertDialogAction>
+          <AlertDialogAction type="button" variant="destructive" disabled={pending} aria-busy={pending} onClick={confirm}>{pending && <Loader2 className="prts-loop animate-spin" aria-hidden />}{action}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

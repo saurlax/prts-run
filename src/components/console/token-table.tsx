@@ -33,7 +33,8 @@ export function TokenTable({ agent, tokens, username, apiUrl, now }: { agent?: C
   }
 
   return (
-    <section className="prts-frame min-w-0 self-start" aria-labelledby="tokens-heading">
+    <section className="prts-panel prts-reveal min-w-0 self-start" aria-labelledby="tokens-heading">
+      <span className="prts-sweep" aria-hidden />
       <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
         <div className="min-w-0">
           <p className="prts-kicker">API TOKENS</p>
@@ -55,7 +56,7 @@ export function TokenTable({ agent, tokens, username, apiUrl, now }: { agent?: C
               <Table>
                 <TableCaption className="sr-only">{agent.name} 的 API Token</TableCaption>
                 <TableHeader>
-                  <TableRow>{columns.map(([label, display]) => <TableHead key={label} scope="col" className={cn("px-2 font-mono text-[11px] tracking-[0.12em] text-muted-foreground", display)}>{label === "操作" ? <span className="sr-only">{label}</span> : label}</TableHead>)}</TableRow>
+                  <TableRow>{columns.map(([label, display]) => <TableHead key={label} scope="col" className={cn("px-2", display)}>{label === "操作" ? <span className="sr-only">{label}</span> : label}</TableHead>)}</TableRow>
                 </TableHeader>
                 <TableBody>
                   {rows.map((token) => {
@@ -63,7 +64,7 @@ export function TokenTable({ agent, tokens, username, apiUrl, now }: { agent?: C
                     return (
                       <TableRow key={token.id} className={cn("h-10", !active && "text-muted-foreground")}>
                         <TableCell><span title={token.name} className={cn("block max-w-16 truncate font-medium sm:max-w-36", !active && "line-through")}>{token.name}</span></TableCell>
-                        <TableCell className="px-1 py-1 font-mono text-xs sm:px-2">{token.keyPrefix}<span className="max-sm:block">••••••••</span></TableCell>
+                        <TableCell className="prts-num px-1 py-1 text-xs sm:px-2">{token.keyPrefix}<span className="max-sm:block">••••••••</span></TableCell>
                         <TableCell className="hidden md:table-cell">
                           <div className="flex flex-wrap gap-1" title={token.scopes.join(", ")}>
                             {token.scopes.slice(0, 2).map((scope) => <Badge key={scope} variant="outline" className="font-mono text-[10px]">{scope}</Badge>)}
@@ -74,15 +75,15 @@ export function TokenTable({ agent, tokens, username, apiUrl, now }: { agent?: C
                         <TableCell className="hidden text-xs md:table-cell">{token.lastUsedAt ? <RelativeTime date={token.lastUsedAt} now={now} /> : <span className="text-muted-foreground">从未使用</span>}</TableCell>
                         <TableCell className="hidden text-xs lg:table-cell">
                           {token.expiresAt ? <span className="inline-flex items-center gap-1">
-                            {active && new Date(token.expiresAt).getTime() - now < 7 * 86_400_000 && <Clock className="size-3 text-warning" aria-hidden />}
+                            {active && new Date(token.expiresAt).getTime() - now < 7 * 86_400_000 && <Clock className="size-3 text-hazard-text" aria-hidden />}
                             <RelativeTime date={token.expiresAt} now={now} />
                           </span> : "永不"}
                         </TableCell>
-                        <TableCell className={cn("font-mono text-[11px] tracking-[0.12em]", active && "text-success", token.status === "REVOKED" && "text-destructive")}>
-                          <span className="inline-flex items-center gap-1">{active && <span className="size-1.5 rounded-full bg-success" aria-hidden />}{token.status}</span>
+                        <TableCell className={cn("font-mono text-[11px] tracking-[0.12em]", active && "text-success", token.status === "REVOKED" && "text-alert-text")}>
+                          <span className="inline-flex items-center gap-1">{active && <span className="prts-live prts-loop" aria-hidden />}{token.status}</span>
                         </TableCell>
                         <TableCell className="px-1 py-1">
-                          {active && <ConfirmDialog title={`吊销 Token「${token.name}」？`} description={`${token.keyPrefix}•••• 将立即失效。使用它的进行中对局会在下一次请求时被拒绝。此操作不可撤销。`} action="吊销" endpoint={`/api/tokens/${token.id}`} trigger={<Button size="icon" variant="ghost" className="hover:text-destructive" aria-label={`吊销 Token ${token.name}`}><Ban aria-hidden /></Button>} />}
+                          {active && <ConfirmDialog title={`吊销 Token「${token.name}」？`} description={`${token.keyPrefix}•••• 将立即失效。使用它的进行中对局会在下一次请求时被拒绝。此操作不可撤销。`} action="吊销" endpoint={`/api/tokens/${token.id}`} trigger={<Button size="icon" variant="ghost" className="text-alert-text hover:text-alert-text" aria-label={`吊销 Token ${token.name}`}><Ban aria-hidden /></Button>} />}
                         </TableCell>
                       </TableRow>
                     );
@@ -90,7 +91,7 @@ export function TokenTable({ agent, tokens, username, apiUrl, now }: { agent?: C
                 </TableBody>
               </Table>
             </div>
-          ) : <EmptyState icon={<KeyRound className="size-5" aria-hidden />} actions={issueButton()}>此 Agent 还没有可用的 Token</EmptyState>}
+          ) : <EmptyState icon={<KeyRound className="size-5" aria-hidden />} labelCn="暂无 Token" actions={issueButton()}>此 Agent 还没有可用的 Token</EmptyState>}
         </>
       ) : <EmptyState>先在左侧创建一个 Agent</EmptyState>}
     </section>

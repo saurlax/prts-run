@@ -25,8 +25,8 @@ export function CopyButton({ value, className }: { value: string; className?: st
   const Icon = status === "COPIED" ? Check : status === "FAILED" ? X : Copy;
   return (
     <>
-      <Button type="button" size="xs" variant="ghost" onClick={copy} className={cn("min-h-8 font-mono", status === "COPIED" && "text-success", status === "FAILED" && "text-destructive", className)}>
-        <Icon aria-hidden />{status}
+      <Button type="button" size="xs" variant="ghost" onClick={copy} className={cn("min-h-8 font-display", status === "COPIED" && "text-success", status === "FAILED" && "text-alert-text", className)}>
+        <Icon key={status} className={status === "COPIED" ? "prts-latch" : undefined} aria-hidden />{status === "COPIED" ? "已复制 / COPIED" : status}
       </Button>
       <span aria-live="polite" className="sr-only">{status === "COPIED" ? "已复制" : status === "FAILED" ? "复制失败" : ""}</span>
     </>

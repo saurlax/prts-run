@@ -26,7 +26,11 @@ async function ConsoleContent({ searchParams }: Pick<PageProps<"/console">, "sea
 
   return (
     <>
-      <p className="mt-2 break-all font-mono text-xs text-muted-foreground sm:mt-0 sm:text-right">@{user.name} · {user.email}</p>
+      <div className="prts-panel prts-panel--cut-sm mt-4 w-fit max-w-full space-y-1 border-l-3 border-l-primary px-4 py-2 sm:absolute sm:top-12 sm:right-6 sm:mt-0 sm:max-w-[42%]">
+        <p className="prts-micro" aria-hidden>P1 · SEAT 01</p>
+        <p className="prts-num break-all">@{user.name}</p>
+        <p className="break-all text-xs text-muted-foreground">{user.email}</p>
+      </div>
       <TelemetryStrip items={consoleMetrics.map((label, index) => [label, metrics[index]])} />
       <div className="mt-8 grid gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
         <AgentList agents={agents} selectedId={selected?.id} tokenCounts={counts.tokenCounts} username={user.name} />
@@ -46,9 +50,11 @@ async function ConsoleContent({ searchParams }: Pick<PageProps<"/console">, "sea
 
 export default function ConsolePage({ searchParams }: PageProps<"/console">) {
   return (
-    <div className="mx-auto w-full max-w-7xl px-4 pt-8 pb-16 sm:px-6 sm:pt-12">
-      <p className="prts-kicker">OPERATOR CONSOLE</p>
-      <h1 className="mt-3 text-2xl font-semibold tracking-tight sm:text-3xl">开发者控制台</h1>
+    <div className="prts-page-enter relative mx-auto w-full max-w-7xl px-4 pt-8 pb-16 sm:px-6 sm:pt-12">
+      <div className="border-l-3 border-l-primary pl-3">
+        <p className="prts-micro">OPERATOR CONSOLE</p>
+        <h1 className="mt-2 text-[clamp(1.75rem,3vw,2.25rem)] font-extrabold">开发者控制台</h1>
+      </div>
       <Suspense fallback={<ConsoleSkeleton />}><ConsoleContent searchParams={searchParams} /></Suspense>
     </div>
   );

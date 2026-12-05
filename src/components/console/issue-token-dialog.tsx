@@ -93,9 +93,9 @@ export function IssueTokenDialog({ agent, apiUrl, trigger }: { agent: ConsoleAge
       <DialogContent initialFocus={nameInput} showCloseButton={plaintext === null} className={plaintext !== null ? "max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto p-0 sm:max-w-lg" : "max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg"}>
         {plaintext !== null ? (
           <>
-            <div className="prts-stripes h-2" aria-hidden />
+            <div className="prts-hazard-tape h-2" aria-hidden />
             <div className="min-w-0 space-y-4 p-4">
-              <DialogTitle>Token 已签发</DialogTitle>
+              <DialogTitle>Token 已签发 <span className="prts-micro block" aria-hidden>TOKEN ISSUED</span></DialogTitle>
               <DialogDescription className="sr-only">请复制并保存此 Token。</DialogDescription>
               <ErrorBanner variant="warning" title="明文只显示这一次" description="关闭后无法再次查看。请立即复制并保存到密码管理器或部署环境变量中；遗失只能吊销后重新签发。" />
               <div>
@@ -113,14 +113,14 @@ export function IssueTokenDialog({ agent, apiUrl, trigger }: { agent: ConsoleAge
         ) : (
           <>
             <DialogHeader>
-              <DialogTitle>签发 API Token</DialogTitle>
+              <DialogTitle>签发 API Token <span className="prts-micro block" aria-hidden>ISSUE TOKEN</span></DialogTitle>
               <DialogDescription>绑定到 Agent：<strong>{agent.name}</strong>（<span className="font-mono">{agent.slug}</span>）</DialogDescription>
             </DialogHeader>
             <form onSubmit={issue} className="space-y-4">
               {error && <ErrorBanner {...error} />}
               <div className="space-y-1.5">
                 <Label htmlFor={`${id}-name`} className="text-xs">名称</Label>
-                <Input id={`${id}-name`} name="name" ref={nameInput} required maxLength={48} placeholder="例如 local-dev" />
+                <div className="prts-field"><Input id={`${id}-name`} name="name" ref={nameInput} required maxLength={48} placeholder="例如 local-dev" /></div>
               </div>
               <fieldset>
                 <legend className="mb-1 text-xs font-medium">权限</legend>
@@ -129,14 +129,14 @@ export function IssueTokenDialog({ agent, apiUrl, trigger }: { agent: ConsoleAge
                     <span className="font-mono">{scope}</span><span className="text-muted-foreground">{description}{soon && " · SOON"}</span>
                   </CheckboxField>
                 ))}
-                {!scopes.length && <p role="status" className="text-xs text-destructive">至少选择一项权限</p>}
+                {!scopes.length && <p role="status" className="text-xs text-alert-text">至少选择一项权限</p>}
               </fieldset>
               <SegmentedRadio label="有效期" value={period} onChange={setPeriod} options={periods} />
               {period === "never" && <p className="text-xs text-muted-foreground">长期 Token 泄露风险更高，建议定期轮换。</p>}
               <p className="font-mono text-xs text-muted-foreground">120 rpm · 2 并发对局</p>
               <DialogFooter>
                 <DialogClose render={<Button type="button" variant="outline" disabled={pending} />}>取消</DialogClose>
-                <Button type="submit" disabled={pending || !scopes.length} aria-busy={pending}>{pending && <Loader2 className="animate-spin" aria-hidden />}签发</Button>
+                <Button type="submit" disabled={pending || !scopes.length} aria-busy={pending}>{pending && <Loader2 className="prts-loop animate-spin" aria-hidden />}签发</Button>
               </DialogFooter>
             </form>
           </>

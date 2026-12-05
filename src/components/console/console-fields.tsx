@@ -24,8 +24,8 @@ export function SegmentedRadio<T extends string>({ label, value, onChange, optio
       <p id={labelId} className="text-xs font-medium">{label}</p>
       <RadioGroup aria-labelledby={labelId} value={value} onValueChange={onChange} className="grid grid-cols-4 gap-1">
         {options.map((item) => (
-          <Radio.Root key={item.value} value={item.value} className="flex min-h-9 cursor-pointer flex-col items-center justify-center gap-1 border px-0.5 py-2 text-center hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring data-checked:border-primary data-checked:bg-accent">
-            <span className="font-mono text-[10px] sm:text-xs">{item.label}</span>
+          <Radio.Root key={item.value} value={item.value} className="flex min-h-9 max-sm:min-h-11 cursor-pointer flex-col items-center justify-center gap-1 border px-0.5 py-2 text-center hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring data-checked:border-primary data-checked:bg-accent">
+            <span className="font-display text-[10px] sm:text-xs">{item.label}</span>
             {item.description && <span className="text-[10px] text-muted-foreground">{item.description}</span>}
           </Radio.Root>
         ))}
