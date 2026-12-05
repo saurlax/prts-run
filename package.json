@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint",
+    "lint": "eslint --ignore-pattern engine/stronghold-protocol/**",
+    "engine:dev": "node --env-file-if-exists=.env.local --watch services/eval-engine/server.mjs",
+    "engine:start": "node --env-file-if-exists=.env.local services/eval-engine/server.mjs",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "tsx src/db/seed.ts"

@@ -5,6 +5,7 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly details?: unknown,
   ) {
     super(message);
   }
@@ -21,7 +22,7 @@ export function apiRoute<Args extends unknown[]>(
       const headers = error.status === 401 && error.code === "invalid_token"
         ? { "WWW-Authenticate": "Bearer" }
         : undefined;
-      return json({ error: { code: error.code, message: error.message } }, error.status, headers);
+      return json({ error: { code: error.code, message: error.message, details: error.details } }, error.status, headers);
     }
   };
 }

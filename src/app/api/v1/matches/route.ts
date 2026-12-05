@@ -5,5 +5,5 @@ import { createPracticeMatch, newPracticeMatch } from "@/lib/evaluations";
 export const POST = apiRoute(async (request: Request) => {
   const identity = await authenticateBearerToken(request, "eval:practice");
   const input = await readJson(request, newPracticeMatch);
-  return json({ match: await createPracticeMatch(identity, input) }, 201);
+  return json(await createPracticeMatch(identity, input), 201);
 });

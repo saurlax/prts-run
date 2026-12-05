@@ -7,5 +7,5 @@ export const POST = apiRoute(async (request: Request, context: IdContext) => {
   const identity = await authenticateBearerToken(request);
   const id = await readId(context);
   const reply = await readJson(request, replyEnvelope);
-  return json({ match: await actOnMatch(identity, id, reply) });
+  return json(await actOnMatch(identity, id, reply));
 });

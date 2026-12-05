@@ -6,12 +6,12 @@ import { z } from "zod";
 import { db } from "@/db";
 import {
   AGENT_CATEGORIES, DIFFICULTIES, GAME_MODES, PROTOCOL_MODES, VERIFICATION_TIERS,
-  agents, evalRuns, evalSuites, leaderboardEntries, matches,
+  agents, evalRuns, evalSuites, leaderboardEntries, matchReplays, matches,
   type EvalRun, type EvalSuite, type Match,
 } from "@/db/schema";
 import { ApiError } from "@/lib/api-response";
 import { lockBearerAgent, requireScope, type BearerIdentity, type Transaction } from "@/lib/api-tokens";
-import { decisionId, evalEngine, type EvalEngine, type EvalReply } from "@/lib/eval-engine";
+import { engineUnavailable, evalEngine, type EngineObservation, type EvalReply } from "@/lib/eval-engine";
 import { finishMatchAndScore, leaderboardOrder } from "@/lib/eval-scoring";
 
 const suiteId = z.string().trim().min(1).max(160);
@@ -20,6 +20,7 @@ const practiceLimits = { maxIntentsPerTurn: 64, stepTimeoutMs: 30_000, matchTime
 export const newRun = z.strictObject({
   suiteId,
   agentVersionTag: z.string().trim().min(1).max(160).optional(),
+  includeDigest: z.boolean().default(true),
 });
 
 export const newPracticeMatch = z.strictObject({
@@ -28,6 +29,7 @@ export const newPracticeMatch = z.strictObject({
   difficulty: z.enum(DIFFICULTIES).default("NORMAL"),
   protocolMode: z.enum(PROTOCOL_MODES).default("direct"),
   seed: z.int32().optional(),
+  includeDigest: z.boolean().default(true),
 });
 
 export const leaderboardQuery = z.strictObject({
@@ -39,12 +41,18 @@ export const leaderboardQuery = z.strictObject({
 });
 
 export function publicMatch({ seed, summaryJson, ...match }: Match) {
-  void summaryJson;
+  const observation = summaryJson?.observation as EngineObservation | undefined;
   return {
     ...match,
     ...(match.kind === "practice" ? { seed } : {}),
-    decisionId: match.status === "active" ? decisionId(match) : null,
+    decisionId: match.status === "active" ? observation?.id ?? null : null,
   };
+}
+
+function activeMatch(match: Match) {
+  const observation = match.summaryJson?.observation as EngineObservation | undefined;
+  if (!observation) throw engineUnavailable();
+  return { match: publicMatch(match), observation };
 }
 
 export function listSuites() {
@@ -69,8 +77,14 @@ function matchOwner(identity: BearerIdentity) {
   return { userId: identity.user.id, agentId: identity.agent.id, apiTokenId: identity.token.id };
 }
 
-function matchExpiry(timeoutMs: number) {
-  return sql`now() + ${timeoutMs} * interval '1 millisecond'`;
+function observationState(observation: EngineObservation, engineCommit: string, includeDigest: boolean, cachedTokens = 0) {
+  return sql`jsonb_build_object(
+    'observation', ${JSON.stringify(observation)}::jsonb,
+    'engineCommit', ${engineCommit}::text,
+    'includeDigest', ${includeDigest}::boolean,
+    'cachedTokens', ${cachedTokens}::integer,
+    'decisionOpenedAt', floor(extract(epoch from clock_timestamp()) * 1000)::bigint
+  )`;
 }
 
 async function transactionTimeMs(tx: Transaction) {
@@ -89,8 +103,39 @@ async function enforceMatchLimit(tx: Transaction, identity: BearerIdentity) {
   }
 }
 
+async function startMatch(tx: Transaction, match: Match, includeDigest: boolean, limits: {
+  maxIntentsPerTurn: number; matchTimeoutMs: number;
+}) {
+  const { observation, sessionId, engineCommit } = await evalEngine.start(match, includeDigest, limits.maxIntentsPerTurn);
+  if (sessionId !== match.id) throw engineUnavailable();
+  const [updated] = await tx.update(matches).set({
+    currentRound: observation.context.round,
+    currentPhase: observation.context.phase,
+    expiresAt: sql`clock_timestamp() + ${limits.matchTimeoutMs} * interval '1 millisecond'`,
+    summaryJson: observationState(observation, engineCommit, includeDigest),
+  }).where(eq(matches.id, match.id)).returning();
+  return { match: publicMatch(updated), observation };
+}
+
+// A failed database transaction can leave an allocated HTTP session behind.
+async function allocating<T>(work: (tx: Transaction, opened: (id: string) => void) => Promise<T>) {
+  let openedId: string | undefined;
+  try {
+    return await db.transaction(tx => work(tx, id => { openedId = id; }));
+  } catch (error) {
+    if (openedId) {
+      // A lost COMMIT acknowledgement can leave the row live. Check before releasing its engine session.
+      const persisted = await db.select({ id: matches.id }).from(matches).where(eq(matches.id, openedId))
+        .catch(() => undefined);
+      if (persisted?.length === 0) await evalEngine.release(openedId);
+    }
+    throw error;
+  }
+}
+
 async function allocateRankedMatch(
   tx: Transaction, identity: BearerIdentity, run: EvalRun, suite: EvalSuite, index: number,
+  includeDigest: boolean, opened: (id: string) => void,
 ) {
   await enforceMatchLimit(tx, identity);
   const [match] = await tx.insert(matches).values({
@@ -103,13 +148,13 @@ async function allocateRankedMatch(
     difficulty: suite.difficulty,
     protocolMode: suite.protocolMode,
     seed: suite.seeds[index],
-    expiresAt: matchExpiry(suite.matchTimeoutMs),
   }).returning();
-  return publicMatch(match);
+  opened(match.id);
+  return startMatch(tx, match, includeDigest, suite);
 }
 
 export function createRun(identity: BearerIdentity, input: z.infer<typeof newRun>) {
-  return db.transaction(async (tx) => {
+  return allocating(async (tx, opened) => {
     await lockBearerAgent(tx, identity);
     const [suite] = await tx.select().from(evalSuites).where(and(
       eq(evalSuites.id, input.suiteId), eq(evalSuites.isActive, true), eq(evalSuites.isRanked, true),
@@ -118,10 +163,10 @@ export function createRun(identity: BearerIdentity, input: z.infer<typeof newRun
     if (!suite.seeds.length) throw new ApiError(409, "empty_suite", "This suite has no matches.");
 
     const [run] = await tx.insert(evalRuns).values({
-      ...input, ...matchOwner(identity), totalMatches: suite.seeds.length,
+      suiteId: input.suiteId, agentVersionTag: input.agentVersionTag,
+      ...matchOwner(identity), totalMatches: suite.seeds.length,
     }).returning();
-    const match = await allocateRankedMatch(tx, identity, run, suite, 0);
-    return { run, match };
+    return { run, ...await allocateRankedMatch(tx, identity, run, suite, 0, input.includeDigest, opened) };
   });
 }
 
@@ -140,43 +185,49 @@ export async function getRun(identity: BearerIdentity, id: string) {
   return { run, matches: rows.map(publicMatch) };
 }
 
-export function nextRankedMatch(identity: BearerIdentity, id: string) {
-  return db.transaction(async (tx) => {
+export async function nextRankedMatch(identity: BearerIdentity, id: string) {
+  let expiredId: string | undefined;
+  const result = await allocating(async (tx, opened) => {
     await lockBearerAgent(tx, identity);
     let run = await ownedRun(tx, identity, id);
     if (run.status !== "running") return { run, match: null };
 
     const [latest] = await tx.select().from(matches).where(eq(matches.evalRunId, id))
       .orderBy(desc(matches.runMatchIndex)).limit(1);
+    const [suite] = await tx.select().from(evalSuites).where(eq(evalSuites.id, run.suiteId));
     if (latest.status === "active") {
-      if (!latest.expiresAt || latest.expiresAt.getTime() > await transactionTimeMs(tx)) {
-        return { run, match: publicMatch(latest) };
+      const receivedAt = await transactionTimeMs(tx);
+      if (!decisionExpired(latest, receivedAt, suite.stepTimeoutMs)) {
+        return { run, ...activeMatch(latest) };
       }
-      if (!evalEngine) throw engineUnavailable();
       await finishMatchAndScore(tx, latest.id, { status: "timeout" });
+      expiredId = latest.id;
       run = await ownedRun(tx, identity, id);
       if (run.status !== "running") return { run, match: null };
     }
 
-    const [suite] = await tx.select().from(evalSuites).where(eq(evalSuites.id, run.suiteId));
     const index = (latest.runMatchIndex ?? -1) + 1;
     if (suite.seeds.length !== run.totalMatches || index >= run.totalMatches) {
       throw new ApiError(409, "suite_changed", "The run can no longer allocate a suite seed.");
     }
-    return { run, match: await allocateRankedMatch(tx, identity, run, suite, index) };
+    return { run, ...await allocateRankedMatch(tx, identity, run, suite, index,
+      latest.summaryJson?.includeDigest !== false, opened) };
   });
+  if (expiredId) await evalEngine.release(expiredId);
+  return result;
 }
 
 export function createPracticeMatch(identity: BearerIdentity, input: z.infer<typeof newPracticeMatch>) {
-  return db.transaction(async (tx) => {
+  return allocating(async (tx, opened) => {
     await lockBearerAgent(tx, identity);
     await enforceMatchLimit(tx, identity);
+    const { includeDigest, ...settings } = input;
     const [match] = await tx.insert(matches).values({
-      ...input, ...matchOwner(identity), kind: "practice",
-      seed: input.seed ?? randomInt(1, 2 ** 31),
-      expiresAt: matchExpiry(practiceLimits.matchTimeoutMs),
+      ...settings, ...matchOwner(identity), kind: "practice",
+      seed: settings.seed ?? randomInt(1, 2 ** 31),
     }).returning();
-    return publicMatch(match);
+    opened(match.id);
+    return startMatch(tx, match, includeDigest, practiceLimits);
   });
 }
 
@@ -190,21 +241,35 @@ async function ownedMatch(conn: typeof db | Transaction, identity: BearerIdentit
 }
 
 export async function getMatch(identity: BearerIdentity, id: string) {
-  return publicMatch(await ownedMatch(db, identity, id));
+  const match = await ownedMatch(db, identity, id);
+  return { match: publicMatch(match), ...(match.status === "active" && { observation: match.summaryJson?.observation }) };
 }
 
-function engineUnavailable() {
-  return new ApiError(503, "engine_unavailable", "The evaluation engine is unavailable.");
+function decisionLatency(match: Match, receivedAt: number) {
+  const openedAt = match.summaryJson?.decisionOpenedAt;
+  return Math.max(0, receivedAt - (typeof openedAt === "number" ? openedAt : match.startedAt.getTime()));
 }
 
-export function actOnMatch(
-  identity: BearerIdentity, id: string, reply: EvalReply, engine: EvalEngine | undefined = evalEngine,
-) {
-  return db.transaction(async (tx) => {
+function decisionExpired(match: Match, receivedAt: number, stepTimeoutMs: number) {
+  return (match.expiresAt && match.expiresAt.getTime() <= receivedAt) || decisionLatency(match, receivedAt) > stepTimeoutMs;
+}
+
+function replayView(kind: string, journal: Record<string, unknown>) {
+  if (kind === "practice") return journal;
+  // Ranked suites reuse the same seeds across runs, including simultaneously active matches.
+  const { seed, ...publicJournal } = journal;
+  void seed;
+  return publicJournal;
+}
+
+export async function actOnMatch(identity: BearerIdentity, id: string, reply: EvalReply) {
+  const result = await db.transaction(async (tx) => {
     await lockBearerAgent(tx, identity);
     const match = await ownedMatch(tx, identity, id);
     if (match.status !== "active") throw new ApiError(409, "match_ended", "The match has ended.");
-    if (reply.id !== decisionId(match)) throw new ApiError(409, "stale_decision", "The decision ID is out of date.");
+    if (!process.env.EVAL_ENGINE_URL) throw engineUnavailable();
+    const { observation } = activeMatch(match);
+    if (reply.id !== observation.id) throw new ApiError(409, "stale_decision", "The decision ID is out of date.");
     if ((match.protocolMode === "direct") !== ("intents" in reply)) {
       throw new ApiError(400, "protocol_mode", "The reply does not match the protocol mode.");
     }
@@ -218,44 +283,66 @@ export function actOnMatch(
     if ("intents" in reply && reply.intents.length > limits.maxIntentsPerTurn) {
       throw new ApiError(400, "intent_limit", "The reply exceeds the intent limit.");
     }
-    if (!engine) throw engineUnavailable();
-
     const receivedAt = await transactionTimeMs(tx);
-    const openedAt = match.summaryJson?.decisionOpenedAt;
-    const decisionMs = Math.max(0, receivedAt - (typeof openedAt === "number" ? openedAt : match.startedAt.getTime()));
-    if ((match.expiresAt && match.expiresAt.getTime() <= receivedAt) || decisionMs > limits.stepTimeoutMs) {
+    if (decisionExpired(match, receivedAt, limits.stepTimeoutMs)) {
       const finished = await finishMatchAndScore(tx, id, { status: "timeout" });
-      return publicMatch(finished!);
+      return { done: true as const, match: publicMatch(finished!) };
     }
 
     const intMax = 2 ** 31 - 1;
     const inputTokens = match.inputTokens + (reply.usage?.inputTokens ?? 0);
     const outputTokens = match.outputTokens + (reply.usage?.outputTokens ?? 0);
+    const cachedTokens = Number(match.summaryJson?.cachedTokens ?? 0) + (reply.usage?.cachedTokens ?? 0);
     if (inputTokens > intMax || outputTokens > intMax) {
       throw new ApiError(400, "usage_limit", "Reported usage exceeds the match counter range.");
     }
 
-    const step = await engine.advance(match, reply);
-    if (!step.accepted) throw new ApiError(422, "invalid_action", "The engine rejected the reply.");
+    const step = await evalEngine.advance(match.id, reply);
+    const engineCommit = String(match.summaryJson?.engineCommit);
+    if (step.done && (step.replay.engineCommit !== engineCommit || step.metrics.externalFallbacks !== 0)) {
+      throw engineUnavailable();
+    }
+    const includeDigest = match.summaryJson?.includeDigest !== false;
 
     const [updated] = await tx.update(matches).set({
       currentStep: match.currentStep + 1,
-      currentRound: step.round,
-      currentPhase: step.phase,
+      currentRound: step.done ? step.summary.round : step.observation.context.round,
+      currentPhase: step.done ? "RESULT" : step.observation.context.phase,
       totalCalls: match.totalCalls + 1,
-      totalDecisionMs: match.totalDecisionMs + decisionMs,
+      totalDecisionMs: match.totalDecisionMs + decisionLatency(match, receivedAt),
       inputTokens,
       outputTokens,
-      summaryJson: sql`jsonb_build_object(
-        'engineState', ${JSON.stringify(step.state)}::jsonb,
-        'decisionOpenedAt', floor(extract(epoch from clock_timestamp()) * 1000)::bigint
-      )`,
+      summaryJson: step.done ? { summary: step.summary, includeDigest, engineCommit, cachedTokens }
+        : observationState(step.observation, engineCommit, includeDigest, cachedTokens),
     }).where(eq(matches.id, id)).returning();
 
-    if (!step.result) return publicMatch(updated);
-    const finished = await finishMatchAndScore(tx, id, { status: "finished", result: step.result });
-    return publicMatch(finished!);
+    if (!step.done) return { done: false as const, match: publicMatch(updated), observation: step.observation };
+    const { finalLP, externalFallbacks, ...stats } = step.metrics;
+    void externalFallbacks;
+    const finished = await finishMatchAndScore(tx, id, { status: "finished", result: { ...stats, finalLp: finalLP } });
+    await tx.insert(matchReplays).values({ matchId: id, engineCommit, protocolVersion: step.replay.protocolVersion,
+      journalJson: step.replay, byteSize: Buffer.byteLength(JSON.stringify(step.replay)) });
+    return { done: true as const, match: publicMatch(finished!), summary: step.summary,
+      metrics: step.metrics, replay: replayView(match.kind, step.replay) };
   });
+  if (result.done) await evalEngine.release(id);
+  return result;
+}
+
+export async function getReplay(id: string, identity?: BearerIdentity) {
+  const [row] = await db.select({ replay: matchReplays, kind: matches.kind, tokenId: matches.apiTokenId })
+    .from(matchReplays).innerJoin(matches, eq(matches.id, matchReplays.matchId))
+    .leftJoin(agents, eq(agents.id, matches.agentId))
+    .where(and(eq(matches.id, id), eq(matches.status, "finished"), or(
+      identity ? eq(matches.apiTokenId, identity.token.id) : undefined,
+      and(eq(matches.kind, "ranked"), eq(agents.isPublic, true), isNull(agents.archivedAt)),
+    )));
+  if (!row) throw new ApiError(404, "replay_not_found", "Match replay not found.");
+  if (identity && row.tokenId === identity.token.id) {
+    requireScope(identity.token, row.kind === "ranked" ? "eval:ranked" : "eval:practice");
+  }
+  const { engineCommit, protocolVersion, journalJson } = row.replay;
+  return { engineCommit, protocolVersion, journal: replayView(row.kind, journalJson) };
 }
 
 export function getLeaderboard(filters: z.infer<typeof leaderboardQuery>) {
