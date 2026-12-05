@@ -18,5 +18,6 @@ export const auth = betterAuth({
   database: authDatabase,
   emailAndPassword: { enabled: false },
   socialProviders: isGitHubAuthConfigured() ? { github } : {},
+  advanced: { cookies: { state: { attributes: { maxAge: 600 } } } },
   plugins: [nextCookies()],
 });

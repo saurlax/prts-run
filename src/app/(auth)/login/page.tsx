@@ -14,7 +14,13 @@ async function LoginAction({ searchParams }: Pick<PageProps<"/login">, "searchPa
   const [params, session] = await Promise.all([searchParams, getSession()]);
   const destination = loginDestination(params.next) ?? "/console";
   if (session) redirect(destination);
-  return <GitHubSignIn destination={destination} configured={isGitHubAuthConfigured()} oauthError={Boolean(params.error)} />;
+  const { error } = params;
+  const oauthError = error === undefined
+    ? null
+    : typeof error === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(error)
+      ? error
+      : "invalid_error_code";
+  return <GitHubSignIn destination={destination} configured={isGitHubAuthConfigured()} oauthError={oauthError} />;
 }
 
 export default function LoginPage({ searchParams }: PageProps<"/login">) {

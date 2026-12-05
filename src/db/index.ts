@@ -20,12 +20,16 @@ function getConnectionString(): string {
 
 export function getPool(): Pool {
   if (!globalForDb.prtsPgPool) {
-    globalForDb.prtsPgPool = new Pool({
+    const pool = new Pool({
       connectionString: getConnectionString(),
       max: 10,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 10_000,
     });
+    pool.on("error", (err) => {
+      console.error("[db] idle postgres client error:", err.message);
+    });
+    globalForDb.prtsPgPool = pool;
   }
   return globalForDb.prtsPgPool;
 }

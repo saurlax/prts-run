@@ -4,12 +4,17 @@ import { cn } from "cn";
 import { TriangleAlert } from "lucide-react";
 import { useEffect, useRef } from "react";
 
-export function ErrorBanner({ title, description, variant = "destructive" }: { title: string; description: string; variant?: "destructive" | "warning" }) {
+export function ErrorBanner({ title, description, code, variant = "destructive" }: {
+  title: string;
+  description: string;
+  code?: string;
+  variant?: "destructive" | "warning";
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const warning = variant === "warning";
   useEffect(() => {
     if (variant === "destructive") ref.current?.focus();
-  }, [title, description, variant]);
+  }, [title, description, code, variant]);
 
   return (
     <div ref={ref} role="alert" tabIndex={-1} className={cn(
@@ -18,9 +23,11 @@ export function ErrorBanner({ title, description, variant = "destructive" }: { t
     )}>
       <span className={cn("prts-hazard-strip", !warning && "prts-alert-stripe")} aria-hidden />
       <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
-      <div>
+      <div className="min-w-0">
         <p className="font-semibold">{title}</p>
-        <p className="prts-micro mt-0.5" aria-hidden>{warning ? "CAUTION" : "SIGNAL LOST"}</p>
+        {code
+          ? <code className="mt-0.5 block font-mono text-xs wrap-anywhere">{code}</code>
+          : <p className="prts-micro mt-0.5" aria-hidden>{warning ? "CAUTION" : "SIGNAL LOST"}</p>}
         <p className="mt-1 text-foreground">{description}</p>
       </div>
     </div>
