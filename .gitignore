@@ -37,6 +37,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# edgeone local link
+.edgeone
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts
