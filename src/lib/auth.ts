@@ -1,10 +1,9 @@
 import "server-only";
 
 import { betterAuth } from "better-auth";
-import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
 
-import { db, schema } from "@/db";
+import { authDatabase } from "@/db/auth-adapter";
 
 const github = {
   clientId: process.env.GITHUB_CLIENT_ID?.trim() ?? "",
@@ -16,17 +15,8 @@ export function isGitHubAuthConfigured(): boolean {
 }
 
 export const auth = betterAuth({
-  database: drizzleAdapter(db, {
-    provider: "pg",
-    schema: {
-      user: schema.users,
-      session: schema.sessions,
-      account: schema.accounts,
-      verification: schema.verifications,
-    },
-    transaction: true,
-  }),
-  emailAndPassword: { enabled: true },
+  database: authDatabase,
+  emailAndPassword: { enabled: false },
   socialProviders: isGitHubAuthConfigured() ? { github } : {},
   plugins: [nextCookies()],
 });

@@ -8,6 +8,7 @@ import { SuitesTable } from "@/components/console/suites-table";
 import { TokenTable } from "@/components/console/token-table";
 import { TelemetryStrip } from "@/components/leaderboard/telemetry-strip";
 import { SectionHeading } from "@/components/prts/section-heading";
+import { SignOutButton } from "@/components/sign-out-button";
 import { listAgents, listTokens } from "@/lib/console-agents";
 import { listSuites } from "@/lib/evaluations";
 import { getOperator } from "@/lib/operator";
@@ -30,6 +31,7 @@ async function ConsoleContent({ searchParams }: Pick<PageProps<"/console">, "sea
         <p className="prts-micro" aria-hidden>P1 · SEAT 01</p>
         <p className="prts-num break-all">@{user.name}</p>
         <p className="break-all text-xs text-muted-foreground">{user.email}</p>
+        <div className="lg:hidden"><SignOutButton /></div>
       </div>
       <TelemetryStrip items={consoleMetrics.map((label, index) => [label, metrics[index]])} />
       <div className="mt-8 grid gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
