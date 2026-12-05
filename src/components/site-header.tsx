@@ -2,7 +2,6 @@ import Link from "next/link";
 import { Suspense } from "react";
 
 import { AuthStatus, AuthStatusSkeleton } from "@/components/auth-status";
-import { MotionToggle } from "@/components/motion-toggle";
 import { RookMark } from "@/components/prts/rook-mark";
 import { MobileMenu } from "@/components/mobile-menu";
 import { NavLinks } from "@/components/nav-links";
@@ -18,7 +17,6 @@ export function SiteHeader() {
         <NavLinks />
         <div className="ml-auto flex items-center gap-0.5 sm:gap-2">
           <span className="prts-micro hidden items-center gap-2 xl:inline-flex"><i className="prts-live prts-loop" aria-hidden />ONLINE</span>
-          <MotionToggle />
           <ThemeSwitcher />
           <Suspense fallback={<AuthStatusSkeleton />}><AuthStatus /></Suspense>
           <MobileMenu />

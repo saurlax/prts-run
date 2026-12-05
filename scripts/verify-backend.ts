@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 
+import { betterAuth } from "better-auth";
+import { testUtils } from "better-auth/plugins";
 import { config } from "dotenv";
 import { and, eq, inArray } from "drizzle-orm";
 
@@ -32,12 +34,6 @@ async function call(path: string, status: number, options: {
   return response;
 }
 
-function cookieFrom(response: Response) {
-  const cookie = response.headers.getSetCookie().map((value) => value.split(";")[0]).join("; ");
-  assert.ok(cookie, "Expected a Better Auth session cookie.");
-  return { cookie };
-}
-
 function assertPrivateFieldsAbsent(value: unknown) {
   assert.ok(!/"(?:seeds?|keyHash|summaryJson|engineState)"\s*:/.test(JSON.stringify(value)),
     "Response contains a private field.");
@@ -45,6 +41,7 @@ function assertPrivateFieldsAbsent(value: unknown) {
 
 async function main() {
   const { db, getPool } = await import("../src/db");
+  const { authDatabase } = await import("../src/db/auth-adapter");
   const { evalEngine } = await import("../src/lib/eval-engine");
   const { finishMatchAndScore, upsertLeaderboardEntry } = await import("../src/lib/eval-scoring");
 
@@ -73,17 +70,26 @@ async function main() {
     `);
     assert.deepEqual(binding.rows, [{ attnotnull: true, confdeltype: "c", references_agents: true, references_id: true }]);
 
-    const password = randomUUID();
     await call("/api/agents", 401);
-    for (const email of emails) {
-      await call("/api/auth/sign-up/email", 200, { method: "POST", body: { name: "Backend Verification", email, password } });
+    const disabledCredentials = { email: emails[0], password: randomUUID() };
+    await call("/api/auth/sign-up/email", 400, { method: "POST", body: { name: "Backend Verification", ...disabledCredentials } });
+    await call("/api/auth/sign-in/email", 400, { method: "POST", body: disabledCredentials });
+
+    const secret = process.env.BETTER_AUTH_SECRET;
+    assert.ok(secret, "Set BETTER_AUTH_SECRET to the secret used by the app under test.");
+    const fixtureAuth = betterAuth({ database: authDatabase, baseURL: base, secret, plugins: [testUtils()] });
+    const { test } = await fixtureAuth.$context;
+    async function verifySession(email: string) {
+      const user = await test.saveUser(test.createUser({ email, name: "Backend Verification" }));
+      const headers = await test.getAuthHeaders({ userId: user.id });
+      const cookie = headers.get("cookie");
+      assert.ok(cookie, "Expected a Better Auth session cookie.");
+      const session = await (await call("/api/auth/get-session", 200, { credentials: { cookie } })).json();
+      assert.equal(session?.user.id, user.id);
+      return { cookie };
     }
-    const credentials = cookieFrom(await call("/api/auth/sign-in/email", 200, {
-      method: "POST", body: { email: emails[0], password },
-    }));
-    const other = cookieFrom(await call("/api/auth/sign-in/email", 200, {
-      method: "POST", body: { email: emails[1], password },
-    }));
+    const credentials = await verifySession(emails[0]);
+    const other = await verifySession(emails[1]);
 
     const { agent } = await (await call("/api/agents", 201, { method: "POST", credentials,
       body: { slug: fixtureSuite, name: "Backend Verification", category: "algorithm" },

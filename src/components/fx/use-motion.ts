@@ -2,24 +2,19 @@
 
 import { useEffect, useSyncExternalStore, type RefObject } from "react";
 
-export const motionPreference = "(prefers-reduced-motion: reduce)";
+const motionPreference = "(prefers-reduced-motion: reduce)";
 const precisePointer = "(min-width: 768px) and (pointer: fine)";
 const noMotionOnServer = () => false;
 
 function subscribe(callback: () => void) {
   const preference = matchMedia(motionPreference);
-  const observer = new MutationObserver(callback);
-  observer.observe(document.documentElement, { attributeFilter: ["data-motion"] });
   preference.addEventListener("change", callback);
-  return () => {
-    observer.disconnect();
-    preference.removeEventListener("change", callback);
-  };
+  return () => preference.removeEventListener("change", callback);
 }
 
 export function useMotionAllowed() {
   return useSyncExternalStore(subscribe, () =>
-    !matchMedia(motionPreference).matches && document.documentElement.dataset.motion !== "off", noMotionOnServer);
+    !matchMedia(motionPreference).matches, noMotionOnServer);
 }
 
 export function usePointerDepth(ref: RefObject<HTMLElement | null>, allowed: boolean, query = precisePointer) {

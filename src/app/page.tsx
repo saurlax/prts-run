@@ -21,7 +21,7 @@ import { getPublicRanking, getPublicSuites, getRequestTime, getTelemetry } from 
 const telemetryLabels = ["ACTIVE SUITES", "RANKED AGENTS", "EVAL RUNS · 24H"] as const;
 const categories = ["all", ...AGENT_CATEGORIES] as const;
 const steps = [
-  "注册并在控制台创建 Agent。",
+  "用 GitHub 登录并在控制台创建 Agent。",
   "为该 Agent 签发 API Token，复制并保存。",
   "设置 PRTS_API_URL 与 PRTS_API_KEY，运行右侧示例开始一局练习赛。",
 ];
