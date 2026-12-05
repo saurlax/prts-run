@@ -26,8 +26,8 @@ function MobileNavigation() {
   }, []);
 
   return (
-    <details ref={drawer} className="group lg:hidden" suppressHydrationWarning>
-      <summary ref={trigger} className={buttonVariants({ variant: "ghost", size: "icon", className: "cursor-pointer list-none overflow-visible max-sm:w-11 [&::-webkit-details-marker]:hidden" })} aria-label="导航菜单" aria-controls="mobile-nav">
+    <details ref={drawer} className="group grid lg:hidden" suppressHydrationWarning>
+      <summary ref={trigger} className={buttonVariants({ variant: "ghost", size: "icon", className: "prts-header-action cursor-pointer list-none overflow-visible max-lg:min-w-11 [&::-webkit-details-marker]:hidden" })} aria-label="导航菜单" aria-controls="mobile-nav">
         <Menu className="group-open:hidden" aria-hidden />
         <X className="hidden group-open:block" aria-hidden />
         <span className="fixed inset-x-0 top-14 hidden h-dvh cursor-default bg-black/50 group-open:block" aria-hidden />

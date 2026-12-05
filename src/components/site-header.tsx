@@ -16,7 +16,7 @@ export function SiteHeader() {
         </Link>
         <NavLinks />
         <div className="ml-auto flex items-center gap-0.5 sm:gap-2">
-          <span className="prts-micro hidden items-center gap-2 xl:inline-flex"><i className="prts-live prts-loop" aria-hidden />ONLINE</span>
+          <span className="prts-header-action prts-micro hidden items-center gap-2 xl:inline-flex"><i className="prts-live prts-loop" aria-hidden />ONLINE</span>
           <ThemeSwitcher />
           <Suspense fallback={<AuthStatusSkeleton />}><AuthStatus /></Suspense>
           <MobileMenu />

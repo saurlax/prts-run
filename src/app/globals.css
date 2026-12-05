@@ -457,6 +457,10 @@
     background: color-mix(in oklab, var(--background) 82%, transparent);
   }
   .prts-header::after { content: ""; position: absolute; bottom: -2px; left: 0; width: 184px; height: 3px; pointer-events: none; background: var(--hazard-stripes) left / 64px 3px no-repeat, linear-gradient(90deg, var(--primary), transparent) right / 120px 1px no-repeat; }
+  .prts-header-action {
+    min-height: --spacing(11);
+    @variant lg { min-height: --spacing(8); }
+  }
   .prts-drawer { animation: prts-drawer 250ms var(--ease-snap) backwards; }
   .prts-page-enter { animation: prts-screen-in 520ms var(--ease-out-expo) backwards; }
   .prts-hero-title { font-weight: 900; font-size: clamp(2.5rem, 4.2vw, 4.75rem); line-height: 1.08; letter-spacing: .02em; }
