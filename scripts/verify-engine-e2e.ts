@@ -85,23 +85,28 @@ async function verifyService() {
   assert.notEqual(workers.find(({ gameVersion }: { gameVersion: string }) => gameVersion === modern).pid,
     workers.find(({ gameVersion }: { gameVersion: string }) => gameVersion === classic).pid);
 
+  await internal("sessions", 400, "POST", { gameVersion: classic, seed, stepTimeoutMs: 10.5 });
   const compact = await internal("sessions", 201, "POST", { gameVersion: classic, seed, includeDigest: false });
   try {
     assert.ok((await health()).activeSessions >= 1);
     assert.equal(compact.knowledgeVersion, b.version);
     assert.equal(compact.observation.v, "sp-ai/1");
     assert.equal(compact.observation.digest, undefined);
+    assert.equal(compact.observation.context.stepTimeoutMs, 30_000);
+    assert.ok(compact.observation.context.deadline > Date.now());
     privateSeedAbsent(compact.observation);
     const path = `sessions/${compact.sessionId}/act`;
     const reply = { v: "sp-ai/1", id: compact.observation.id, intents: [{ t: "g.band", bandId: b.bands[0].id }], done: true };
     const step = await internal(path, 200, "POST", reply);
     assert.equal(step.observation.digest, undefined);
+    assert.equal(step.observation.context.stepTimeoutMs, 30_000);
+    assert.ok(step.observation.context.deadline > Date.now());
     assert.deepEqual(await internal(path, 200, "POST", reply), step, "Retry should return the same transition");
   } finally {
     await internal(`sessions/${compact.sessionId}`, 204, "DELETE");
   }
   await internal(`sessions/${compact.sessionId}/act`, 410, "POST", {});
-  console.log(`Engine health, version isolation, knowledge, digest-free raw intents and retries: ${(performance.now() - now).toFixed(0)} ms`);
+  console.log(`Engine health, version isolation, knowledge, deadlines, digest-free raw intents and retries: ${(performance.now() - now).toFixed(0)} ms`);
   return { internal };
 }
 
@@ -186,7 +191,9 @@ async function main() {
     console.log(`Ranked API, rollback, database settlement, replay ACL, leaderboard (${journal.length} decisions): ${(performance.now() - start).toFixed(0)} ms`);
 
     const replayStart = performance.now();
-    const repeated = await internal("sessions", 201, "POST", { gameVersion: modern, difficulty: "ABYSS", seed });
+    const repeated = await internal("sessions", 201, "POST", {
+      gameVersion: modern, difficulty: "ABYSS", seed, stepTimeoutMs: 120_000,
+    });
     sessions.add(repeated.sessionId);
     let step = repeated;
     for (const action of journal) {

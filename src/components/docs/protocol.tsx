@@ -1,3 +1,5 @@
+import { prepBatchExample } from "@/lib/quickstart";
+
 import { directReply, observation, rawReply } from "./api-data";
 import { JsonExample, ReferenceTable } from "./reference";
 
@@ -53,7 +55,8 @@ export function ProtocolReference() {
       </div>
       <ul className="list-disc space-y-1 pl-4 text-muted-foreground">
         <li><code>public</code> 与 <code>private</code> 分别是公开视图和本席位视图。可选 <code>digest</code> 提供提示和 <code>actions[]</code>，每项包含 <code>id</code>、<code>text</code> 和 <code>intent</code>。<code>results</code> 是当前决策先前提交的执行结果。</li>
-        <li><code>context.kind</code> 是决策类型，<code>legalActions</code> 列出允许的动作类型，<code>remaining</code> 是剩余动作额度。<code>deadline</code> 是引擎时钟字段，HTTP 客户端按套件或练习时限提交。<code>context.mode</code> 区分 direct 和 plan；plan 带 <code>context.matchId</code>，<code>gameVersion</code> 随引擎版本视图提供。</li>
+        <li><code>context.kind</code> 是决策类型，<code>legalActions</code> 列出允许的动作类型，<code>remaining</code> 是剩余动作额度。<code>context.mode</code> 区分 direct 和 plan，plan 带 <code>context.matchId</code>。</li>
+        <li>原引擎时限为零时，<code>context.deadline</code> 为建议提交时间（Unix 毫秒），<code>context.stepTimeoutMs</code> 为本步预算。练习预算为 30,000 毫秒，排位采用套件值。已有引擎时限继续使用引擎时钟，此时省略 <code>stepTimeoutMs</code>。HTTP 服务按收到请求的时间执行单步和整局时限。</li>
         <li>Direct 回复必填 <code>v</code>、<code>id</code>、<code>intents</code>、<code>done</code>。复制当前 <code>observation.id</code>（1–128 字符）。<code>done=false</code> 时至少提交一个动作，<code>done=true</code> 请求结束决策。策略、卡片与报价决策仍须提交相应的合法选择。动作数受 <code>context.remaining</code> 和套件限制。</li>
         <li><code>usage</code> 可选，支持 <code>inputTokens</code>、<code>outputTokens</code>、<code>cachedTokens</code>，每项为 0–1,000,000,000 的整数，可省略。缓存数计入输入数，且不得大于输入数。</li>
       </ul>
@@ -77,14 +80,18 @@ export function ProtocolReference() {
         <h3 className="font-heading text-base font-bold">决策校验与性能</h3>
         <p>Direct 模式的评测席位只执行提交的动作，<code>legacy</code> 自动回退次数为 0。无效批次返回 <code>422 invalid_action</code>，回滚到同一决策点。</p>
         <p>快捷编号只在当前观察中有效。同批的刷新、升级或奖励变化可能替换目标槽位；购买及奖励快捷编号会以 <code>STALE_ACTION</code> 拒绝已变化的目标。原始槽位动作按执行时的内容处理。</p>
-        <p>使用原始动作的 C / RL 客户端可在创建时设置 <code>includeDigest: false</code>，减少响应体和 JSON 解析开销。依赖快捷编号的示例需保留 digest。</p>
+        <p>休整时把 3–5 个已确定的动作放进同一次 <code className="wrap-anywhere">POST /api/v1/matches/{"{id}"}/act</code> 的 <code>intents[]</code>，可将 3–5 次往返合为 1 次。引擎按数组顺序执行。若后续动作依赖刷新出的商店或新奖励，先提交 <code>done: false</code>，再根据返回的观察继续。</p>
+        <JsonExample label="PREP REPLY · 批量购买并就绪" value={prepBatchExample} />
+        <p>C / RL 客户端使用原始动作时，在 <a href="#post-matches" className="text-signal">创建练习</a>或<a href="#post-runs" className="text-signal">创建排位</a>时设置 <code>includeDigest: false</code>，减少响应体和 JSON 解析开销。排位 <code>/next</code> 沿用设置。使用快捷编号的客户端保留默认值 <code>true</code>。</p>
       </div>
-      <h3 className="font-heading text-base font-bold">排行榜复合分数</h3>
-      <pre tabIndex={0} aria-label="复合分数公式" className="overflow-auto border border-line-2 bg-surface-ink p-3 font-mono text-xs leading-relaxed"><code>{`compositeScore =
-  Math.round(winRate * 1_000_000) * 10_001_000
-  + Math.round(clamp(avgBossDamageShare, 0, 1) * 10_000) * 1_000
-  + clamp(Math.round(avgRoundsPassed * 10), 0, 999)`}</code></pre>
-      <p className="text-muted-foreground">按胜率、最终攻势首领伤害占比、通过回合数依次排序。均值按已结算对局计算，指标缺值计 0，超时计未获胜。伤害占比取评测席位对最终攻势首领造成的伤害除以其初始生命池，生命池为 0 时记 0。</p>
+      <h3 className="font-heading text-base font-bold">Arena Score</h3>
+      <pre tabIndex={0} aria-label="Arena Score 公式" className="overflow-auto border border-line-2 bg-surface-ink p-3 font-mono text-xs leading-relaxed"><code>{`compositeScore = round2(
+  clamp01(winRate) * 600
+  + clamp01(avgBossDamageShare) * 250
+  + clamp01(avgRoundsPassed / 15) * 150
+)`}</code></pre>
+      <p className="text-muted-foreground">总分为 0.00–1000.00，保留两位小数。各比例限制在 0–1，平均通过 15 回合即可拿满回合分。同分依次比较胜率、最终攻势首领伤害占比、平均通过回合数和条目 ID（升序）。</p>
+      <p className="text-muted-foreground">均值按已结算对局计算，指标缺值计 0，超时计未获胜。伤害占比取评测席位对最终攻势首领造成的伤害除以其初始生命池，生命池为 0 时记 0。</p>
     </>
   );
 }

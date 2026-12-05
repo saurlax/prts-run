@@ -36,7 +36,7 @@ export function ReferenceTable({ headers, rows }: { headers: string[]; rows: Rea
         <tbody>
           {rows.map(([first, ...cells], index) => (
             <tr key={index} className="border-t border-line-2 align-top">
-              <th scope="row" className="p-2 font-mono font-semibold text-primary sm:px-3">{first}</th>
+              <th scope="row" className="wrap-anywhere p-2 font-mono font-semibold text-primary sm:px-3">{first}</th>
               {cells.map((cell, cellIndex) => <td key={cellIndex} className="wrap-anywhere p-2 sm:px-3">{cell}</td>)}
             </tr>
           ))}

@@ -19,10 +19,11 @@ const fixtureSuite = `verify-${postfix}`;
 type Credentials = { cookie: string } | { bearer: string };
 
 async function call(path: string, status: number, options: {
-  method?: string; credentials?: Credentials; body?: unknown;
+  method?: string; credentials?: Credentials; body?: unknown; headers?: HeadersInit;
 } = {}) {
   const { method = "GET", credentials, body } = options;
-  const headers = new Headers({ Origin: new URL(base).origin });
+  const headers = new Headers(options.headers);
+  headers.set("Origin", new URL(base).origin);
   if (credentials && "cookie" in credentials) headers.set("Cookie", credentials.cookie);
   if (credentials && "bearer" in credentials) headers.set("Authorization", `Bearer ${credentials.bearer}`);
   if (body !== undefined) headers.set("Content-Type", "application/json");
@@ -43,9 +44,12 @@ async function main() {
   const { db, getPool } = await import("../src/db");
   const { authDatabase } = await import("../src/db/auth-adapter");
   const { evalEngine } = await import("../src/lib/eval-engine");
-  const { finishMatchAndScore, upsertLeaderboardEntry } = await import("../src/lib/eval-scoring");
+  const { arenaScore, finishMatchAndScore, upsertLeaderboardEntry } = await import("../src/lib/eval-scoring");
 
   try {
+    assert.equal(arenaScore(0, 0, 0), 0);
+    assert.equal(arenaScore(0.05, 0.2252, 12.5), 211.3);
+    assert.equal(arenaScore(1, 1, 20), 1000);
     const connection = await getPool().query(
       "select current_database() as name, current_setting('server_version_num')::integer as version",
     );
@@ -116,10 +120,29 @@ async function main() {
     assert.ok(me.token.lastUsedAt);
     assertPrivateFieldsAbsent(me);
 
+    const knowledgePath = "/api/v1/versions/act3autochess@V3_1_1/knowledge";
+    const pack = await call(knowledgePath, 200, { credentials: bearer });
+    const tag = pack.headers.get("etag");
+    assert.equal(tag, `W/"${(await pack.json()).version}"`);
+    assert.equal(pack.headers.get("cache-control"), "private, max-age=3600");
+    const conditional = { headers: { "If-None-Match": `"previous", ${tag!.replace(/^W\//, "")}` } };
+    const cached = await call(knowledgePath, 304, { credentials: bearer, ...conditional });
+    assert.equal(cached.headers.get("etag"), tag);
+    assert.equal(cached.headers.get("cache-control"), pack.headers.get("cache-control"));
+    assert.equal(cached.headers.get("vary"), pack.headers.get("vary"));
+    assert.equal(await cached.text(), "");
+    await call(knowledgePath, 401, conditional);
+    const variant = await call(`${knowledgePath}?difficulty=ABYSS`, 200, { credentials: bearer, ...conditional });
+    assert.notEqual(variant.headers.get("etag"), tag);
+    await variant.body?.cancel();
+
     const suites = await (await call("/api/v1/suites", 200, { credentials: bearer })).json();
     assertPrivateFieldsAbsent(suites);
-    for (const id of ["v2_2-solo-abyss-s1", "v3_1_1-solo-abyss-s1", "v3_1_1-solo-hard-s1"]) {
-      const suite = suites.suites.find((row: { id: string }) => row.id === id);
+    const officialIds = ["v3_1_1-solo-hard-s1", "v3_1_1-solo-abyss-s1", "v2_2-solo-abyss-s1"];
+    const official = suites.suites.filter(({ id }: { id: string }) => officialIds.includes(id));
+    assert.deepEqual(official.map(({ id }: { id: string }) => id), officialIds);
+    for (const suite of official) {
+      const { id } = suite;
       assert.equal(suite?.seedCount, 20, id);
       const [storedSuite] = await db.select().from(evalSuites).where(eq(evalSuites.id, id));
       assert.equal(new Set(storedSuite.seeds).size, 20);
@@ -133,6 +156,9 @@ async function main() {
       method: "POST", credentials: bearer, body: { suiteId: fixtureSuite },
     })).json();
     const { run, match } = firstMatch;
+    assert.ok(firstMatch.observation.digest);
+    assert.equal(firstMatch.observation.context.stepTimeoutMs, 120_000);
+    assert.ok(firstMatch.observation.context.deadline > Date.now());
     assert.equal(run.agentId, agent.id);
     assert.equal(match.runMatchIndex, 0);
     assertPrivateFieldsAbsent({ run, match });
@@ -147,9 +173,12 @@ async function main() {
     await call(`${matchPath}/act`, 400, { method: "POST", credentials: bearer, body: { ...reply, v: "invalid" } });
     await call(`${matchPath}/act`, 422, { method: "POST", credentials: bearer, body: reply });
 
-    const practiceOpts = { method: "POST", credentials: bearer, body: { seed: -42 } };
+    const practiceOpts = { method: "POST", credentials: bearer, body: { seed: -42, includeDigest: false } };
     const practice = await (await call("/api/v1/matches", 201, practiceOpts)).json();
     assert.equal(practice.match.seed, -42);
+    assert.ok(!Object.hasOwn(practice.observation, "digest"));
+    assert.equal(practice.observation.context.stepTimeoutMs, 30_000);
+    assert.ok(practice.observation.context.deadline > Date.now());
     await call("/api/v1/matches", 409, practiceOpts);
 
     const narrow = await (await call(`${agentPath}/tokens`, 201, {
@@ -197,6 +226,9 @@ async function main() {
     const { entries } = await (await call(leaderboard, 200)).json();
     assert.equal(entries.length, 1);
     assert.equal(entries[0].bestRunId, run.id);
+    assert.ok(entries[0].compositeScore >= 0 && entries[0].compositeScore <= 1000);
+    assert.equal(entries[0].compositeScore, completed.run.compositeScore);
+    assert.equal(entries[0].compositeScore, Math.round(entries[0].avgRoundsPassed * 1000) / 100);
     assertPrivateFieldsAbsent(entries);
     const [completedRun] = await db.select().from(evalRuns).where(eq(evalRuns.id, run.id));
     const [weaker] = await db.insert(evalRuns).values({
@@ -208,6 +240,21 @@ async function main() {
     }, "algorithm"));
     const [best] = await db.select().from(leaderboardEntries).where(eq(leaderboardEntries.suiteId, fixtureSuite));
     assert.equal(best.bestRunId, run.id);
+
+    const compact = await (await call("/api/v1/eval-runs", 201, {
+      method: "POST", credentials: bearer, body: { suiteId: fixtureSuite, includeDigest: false },
+    })).json();
+    assert.ok(!Object.hasOwn(compact.observation, "digest"));
+    const compactNext = `/api/v1/eval-runs/${compact.run.id}/next`;
+    const resumed = await (await call(compactNext, 200, next)).json();
+    assert.deepEqual(resumed.observation, compact.observation);
+    await db.update(matches).set({ expiresAt: new Date(0) }).where(eq(matches.id, compact.match.id));
+    const compactSecond = await (await call(compactNext, 200, next)).json();
+    assert.equal(compactSecond.match.runMatchIndex, 1);
+    assert.ok(!Object.hasOwn(compactSecond.observation, "digest"));
+    assert.equal(compactSecond.observation.context.stepTimeoutMs, 120_000);
+    assert.ok(compactSecond.observation.context.deadline > Date.now());
+
     await call(agentPath, 200, { method: "PATCH", credentials, body: { isPublic: false } });
     assert.equal((await (await call(leaderboard, 200)).json()).entries.length, 0);
 
@@ -221,7 +268,7 @@ async function main() {
     ));
     assert.ok(revoked.revokedAt);
 
-    console.log("Verified PostgreSQL 18, 11 tables, 3 official suites, session and bearer APIs, match limits, seed privacy, settlement and leaderboard.");
+    console.log("Verified PostgreSQL 18, authentication, knowledge revalidation, compact observations, time limits, settlement and Arena Score.");
   } finally {
     try {
       const active = await db.select({ id: matches.id }).from(matches)

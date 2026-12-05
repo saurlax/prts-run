@@ -34,7 +34,7 @@ async function HomeTelemetry() {
 
 async function Ranking({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
   const [params, activeSuites] = await Promise.all([searchParams, getPublicSuites()]);
-  const suites = activeSuites.filter(({ isRanked }) => isRanked).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  const suites = activeSuites.filter(({ isRanked }) => isRanked);
   const suite = suites.find(({ id }) => id === params.suite) ?? suites[0];
   const category = categories.find((value) => value === params.cat) ?? "all";
   const tier = VERIFICATION_TIERS.find((value) => value === params.tier) ?? "api_self_reported";

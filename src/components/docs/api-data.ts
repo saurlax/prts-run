@@ -53,7 +53,7 @@ export const observation = {
   public: { t: "m.public", phase: "BAND_DRAFT", round: 0 },
   private: { t: "m.private", playerId: "seat_0", seat: 0, alive: true, lp: 0, funds: 0 },
   context: {
-    kind: "band", phase: "BAND_DRAFT", round: 0, deadline: 0, remaining: 64,
+    kind: "band", phase: "BAND_DRAFT", round: 0, deadline: Date.parse(createdAt) + 30000, stepTimeoutMs: 30000, remaining: 64,
     legalActions: ["g.band", "g.bandSkip", "g.bandFocus"], gameVersion, mode: "direct",
   },
   results: [],
@@ -64,7 +64,7 @@ const metrics = {
 };
 const replay = {
   engineCommit, protocolVersion: "sp-ai/1", gameVersion, mode: "solo", difficulty: "NORMAL",
-  modeId: "mode_single_5", seed, protocolMode: "direct", includeDigest: true, maxIntents: 64,
+  modeId: "mode_single_5", seed, protocolMode: "direct", includeDigest: true, maxIntents: 64, stepTimeoutMs: 30000,
   actions: [directReply], metrics,
 };
 const terminalMatch = {
@@ -95,7 +95,7 @@ export const endpoints: Endpoint[] = [
   },
   {
     slug: "get-suites", method: "GET", path: "/suites", title: "列出评测套件", access: "Bearer", status: 200,
-    notes: ["按 id 返回启用的套件。seedCount 是隐藏种子的数量，种子本身保留在服务端。请选择 isRanked 为 true 的套件发起排位。"],
+    notes: ["返回已启用的套件，按 gameVersion、id 降序排列。seedCount 是隐藏种子的数量，种子本身保留在服务端。请选择 isRanked 为 true 的套件发起排位。"],
     response: { suites: [suite] },
   },
   {
@@ -104,6 +104,7 @@ export const endpoints: Endpoint[] = [
     notes: [
       "version 是 1–160 字符的游戏版本 ID，如 act3autochess@V3_1_1。mode、difficulty 可省略，默认 solo、NORMAL。可选模式为 solo / coop，难度为 FUNNY / NORMAL / HARD / ABYSS，组合须受该版本支持。",
       "按游戏版本、模式和难度缓存一次，并以响应 version（内容哈希）匹配 observation.knowledgeVersion。HTTP 缓存为 private, max-age=3600，按 Authorization 区分。",
+      "保存响应的 ETag，重新验证时在同一 URL 发送 If-None-Match: <ETag> 和 Bearer 凭据。收到 304 Not Modified 时继续使用本地缓存，收到 200 时更新知识包和 ETag。",
       "包内含 rulesSummary、roomRules、playbook、economy、operators、bonds、items、bands、enemies、bosses、difficulties、pluginOffers、sources、playingHash 和 playingEconomy。gameVersion 在上游默认版本的包中省略。",
     ],
     response: { schema: "sp-knowledge/1", version: knowledgeVersion, language: "zh-CN", modeId: "mode_single_5", gameVersion, contentId: null },
@@ -147,7 +148,7 @@ export const endpoints: Endpoint[] = [
   },
   {
     slug: "post-runs", method: "POST", path: "/eval-runs", title: "创建排位评测", access: "eval:ranked", status: 201,
-    request: { suiteId, agentVersionTag: "v1", includeDigest: true }, excerpt: true,
+    request: { suiteId, agentVersionTag: "v1", includeDigest: false }, excerpt: true,
     notes: ["suiteId 必填，agentVersionTag 可选，两者去除首尾空白后为 1–160 字符。includeDigest 默认 true。响应同时创建首局，随后按套件顺序逐一使用隐藏种子。单局规则与时限由套件指定。"],
     response: { run, match: rankedMatch, observation: { v: "sp-ai/1", id: "ai-1" } },
   },
@@ -167,11 +168,11 @@ export const endpoints: Endpoint[] = [
     query: "?suiteId=v3_1_1-solo-abyss-s1&category=algorithm&verificationTier=api_self_reported&limit=50&offset=0",
     notes: [
       "所有查询项可选。suiteId 去除首尾空白后为 1–160 字符。category 为 algorithm / rl / llm / hybrid，verificationTier 为 api_self_reported / sandbox_verified。",
-      "limit 为 1–100（默认 50），offset 为 0–100000（默认 0），均为整数。只列公开且未归档的 Agent，按 compositeScore 降序，同分按条目 id 升序。",
+      "limit 为 1–100（默认 50），offset 为 0–100000（默认 0），均为整数。只列公开且未归档的 Agent，按 Arena Score、胜率、首领伤害占比、平均通过回合数依次降序，最后按条目 ID 升序。",
     ],
     response: { entries: [{
       id, suiteId, agent: { id: agentId, name: agent.name, slug: agent.slug, category: agent.category },
-      bestRunId: runId, verificationTier: "api_self_reported", compositeScore: 2_500_252_000_100, winRate: 0.25,
+      bestRunId: runId, verificationTier: "api_self_reported", compositeScore: 300, winRate: 0.25,
       avgBossDamageShare: 0.2, avgRoundsPassed: 10, avgDecisionMs: 8, updatedAt: createdAt,
     }] },
   },
