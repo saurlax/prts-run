@@ -1,0 +1,4 @@
+[submodule "engine/stronghold-protocol"]
+	path = engine/stronghold-protocol
+	url = https://github.com/sganggs/Stronghold-Protocol.git
+	shallow = true
