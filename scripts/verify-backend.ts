@@ -1,0 +1,250 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+
+import { config } from "dotenv";
+import { and, eq, inArray } from "drizzle-orm";
+
+import { agents, apiTokens, evalRuns, evalSuites, leaderboardEntries, matches, users } from "../src/db/schema";
+import type { EvalEngine } from "../src/lib/eval-engine";
+
+config({ path: [".env.local", ".env"], quiet: true });
+
+const base = process.env.VERIFY_BASE_URL ?? "http://localhost:3000";
+const postfix = randomUUID();
+const emails = [`verify-${postfix}@example.com`, `verify-other-${postfix}@example.com`];
+const fixtureSuite = `verify-${postfix}`;
+
+type Credentials = { cookie: string } | { bearer: string };
+
+async function call(path: string, status: number, options: {
+  method?: string; credentials?: Credentials; body?: unknown;
+} = {}) {
+  const { method = "GET", credentials, body } = options;
+  const headers = new Headers({ Origin: new URL(base).origin });
+  if (credentials && "cookie" in credentials) headers.set("Cookie", credentials.cookie);
+  if (credentials && "bearer" in credentials) headers.set("Authorization", `Bearer ${credentials.bearer}`);
+  if (body !== undefined) headers.set("Content-Type", "application/json");
+  const response = await fetch(new URL(path, base), {
+    method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+    redirect: "manual",
+  });
+  assert.equal(response.status, status, `${method} ${path}`);
+  return response;
+}
+
+function cookieFrom(response: Response) {
+  const cookie = response.headers.getSetCookie().map((value) => value.split(";")[0]).join("; ");
+  assert.ok(cookie, "Expected a Better Auth session cookie.");
+  return { cookie };
+}
+
+function assertPrivateFieldsAbsent(value: unknown) {
+  assert.ok(!/"(?:seeds?|keyHash|summaryJson|engineState)"\s*:/.test(JSON.stringify(value)),
+    "Response contains a private field.");
+}
+
+const result = {
+  victory: true, roundsPassed: 15, finalLp: 2, bossDamage: 100, bossPoolMax: 100,
+  bossDamageShare: 1, leaksTotal: 0, hiddenReached: false, hiddenCleared: false, endReason: "victory",
+};
+const testEngine: EvalEngine = {
+  async advance(match) {
+    return {
+      accepted: true, round: 15, phase: "finished",
+      state: { seed: match.seed },
+      result,
+    };
+  },
+};
+
+async function main() {
+  const { db, getPool } = await import("../src/db");
+  const { authenticateBearerToken } = await import("../src/lib/api-tokens");
+  const { actOnMatch } = await import("../src/lib/evaluations");
+  const { finishMatchAndScore, upsertLeaderboardEntry } = await import("../src/lib/eval-scoring");
+
+  try {
+    const connection = await getPool().query(
+      "select current_database() as name, current_setting('server_version_num')::integer as version",
+    );
+    const configuredDatabase = new URL(process.env.DATABASE_URL!);
+    assert.ok(configuredDatabase.hostname.endsWith(".neon.tech"), "Expected a Neon endpoint.");
+    assert.equal(connection.rows[0].name, decodeURIComponent(configuredDatabase.pathname.slice(1)));
+    assert.equal(Math.floor(connection.rows[0].version / 10000), 18);
+    const tables = await getPool().query(
+      "select tablename from pg_tables where schemaname = 'public' order by tablename",
+    );
+    assert.deepEqual(tables.rows.map(({ tablename }) => tablename), [
+      "accounts", "agents", "api_tokens", "eval_runs", "eval_suites", "leaderboard_entries",
+      "match_replays", "matches", "sessions", "users", "verifications",
+    ]);
+    const binding = await getPool().query(`
+      select a.attnotnull, c.confdeltype, c.confrelid = 'public.agents'::regclass as references_agents,
+        c.confkey = array[(select attnum from pg_attribute
+          where attrelid = 'public.agents'::regclass and attname = 'id')] as references_id
+      from pg_constraint c
+      join pg_attribute a on a.attrelid = c.conrelid and c.conkey = array[a.attnum]
+      where c.conrelid = 'public.api_tokens'::regclass and c.contype = 'f' and a.attname = 'agent_id'
+    `);
+    assert.deepEqual(binding.rows, [{ attnotnull: true, confdeltype: "c", references_agents: true, references_id: true }]);
+
+    const password = randomUUID();
+    await call("/api/agents", 401);
+    for (const email of emails) {
+      await call("/api/auth/sign-up/email", 200, { method: "POST", body: { name: "Backend Verification", email, password } });
+    }
+    const credentials = cookieFrom(await call("/api/auth/sign-in/email", 200, {
+      method: "POST", body: { email: emails[0], password },
+    }));
+    const other = cookieFrom(await call("/api/auth/sign-in/email", 200, {
+      method: "POST", body: { email: emails[1], password },
+    }));
+
+    const { agent } = await (await call("/api/agents", 201, { method: "POST", credentials,
+      body: { slug: fixtureSuite, name: "Backend Verification", category: "algorithm" },
+    })).json();
+    const agentPath = `/api/agents/${agent.id}`;
+    await call(agentPath, 404, { credentials: other });
+    await call(agentPath, 200, { method: "PATCH", credentials, body: { name: "Verified Agent" } });
+    await call("/api/agents", 200, { credentials });
+    const { token, plaintext } = await (await call(`${agentPath}/tokens`, 201, {
+      method: "POST", credentials, body: { name: "Verification" },
+    })).json();
+    assertPrivateFieldsAbsent(token);
+    assert.ok(/^prts_live_[A-Za-z0-9_-]{43}$/.test(plaintext));
+    assert.equal(token.agentId, agent.id);
+    assert.ok(token.keyPrefix === plaintext.slice(0, 16));
+    const [stored] = await db.select().from(apiTokens).where(eq(apiTokens.id, token.id));
+    assert.ok(stored.keyHash === createHash("sha256").update(plaintext).digest("hex"));
+    const tokens = await (await call(`${agentPath}/tokens`, 200, { credentials })).json();
+    assertPrivateFieldsAbsent(tokens);
+    assert.ok(!JSON.stringify(tokens).includes(plaintext));
+    const bearer = { bearer: plaintext };
+    const me = await (await call("/api/v1/me", 200, { credentials: bearer })).json();
+    assert.equal(me.agent.id, agent.id);
+    assert.ok(me.token.lastUsedAt);
+    assertPrivateFieldsAbsent(me);
+
+    const suites = await (await call("/api/v1/suites", 200, { credentials: bearer })).json();
+    assertPrivateFieldsAbsent(suites);
+    for (const id of ["v2_2-solo-abyss-s1", "v3_1_1-solo-abyss-s1", "v3_1_1-solo-hard-s1"]) {
+      const suite = suites.suites.find((row: { id: string }) => row.id === id);
+      assert.equal(suite?.seedCount, 20, id);
+      const [storedSuite] = await db.select().from(evalSuites).where(eq(evalSuites.id, id));
+      assert.equal(new Set(storedSuite.seeds).size, 20);
+    }
+
+    await db.insert(evalSuites).values({
+      id: fixtureSuite, name: "Verification", gameVersion: "act3autochess@V3_1_1",
+      gameMode: "solo", difficulty: "ABYSS", seeds: [1234567, 1234568], stepTimeoutMs: 120_000,
+    });
+    const { run, match } = await (await call("/api/v1/eval-runs", 201, {
+      method: "POST", credentials: bearer, body: { suiteId: fixtureSuite },
+    })).json();
+    assert.equal(run.agentId, agent.id);
+    assert.equal(match.runMatchIndex, 0);
+    assertPrivateFieldsAbsent({ run, match });
+    const [first] = await db.select().from(matches).where(eq(matches.id, match.id));
+    assert.equal(first.seed, 1234567);
+    const runPath = `/api/v1/eval-runs/${run.id}`;
+    const matchPath = `/api/v1/matches/${match.id}`;
+    assertPrivateFieldsAbsent(await (await call(runPath, 200, { credentials: bearer })).json());
+    assertPrivateFieldsAbsent(await (await call(matchPath, 200, { credentials: bearer })).json());
+    const reply = { v: "sp-ai/1", id: match.decisionId, intents: [], done: true,
+      usage: { inputTokens: 11, outputTokens: 7 } } as const;
+    await call(`${matchPath}/act`, 400, { method: "POST", credentials: bearer, body: { ...reply, v: "invalid" } });
+    await call(`${matchPath}/act`, 503, { method: "POST", credentials: bearer, body: reply });
+
+    const practiceOpts = { method: "POST", credentials: bearer, body: { seed: -42 } };
+    const practice = await (await call("/api/v1/matches", 201, practiceOpts)).json();
+    assert.equal(practice.match.seed, -42);
+    await call("/api/v1/matches", 409, practiceOpts);
+
+    const narrow = await (await call(`${agentPath}/tokens`, 201, {
+      method: "POST", credentials, body: { name: "Practice only", scopes: ["eval:practice"] },
+    })).json();
+    await call(runPath, 403, { credentials: { bearer: narrow.plaintext } });
+    await db.update(apiTokens).set({ expiresAt: new Date(0) }).where(eq(apiTokens.id, narrow.token.id));
+    await call("/api/v1/me", 401, { credentials: { bearer: narrow.plaintext } });
+    const sibling = await (await call("/api/agents", 201, {
+      method: "POST", credentials, body: { slug: `${fixtureSuite}-sibling`, name: "Sibling", category: "rl" },
+    })).json();
+    const siblingToken = await (await call(`/api/agents/${sibling.agent.id}/tokens`, 201, {
+      method: "POST", credentials, body: { name: "Sibling" },
+    })).json();
+    await call(runPath, 404, { credentials: { bearer: siblingToken.plaintext } });
+    await call(matchPath, 404, { credentials: { bearer: siblingToken.plaintext } });
+
+    const identity = await authenticateBearerToken(new Request(base, { headers: { authorization: `Bearer ${plaintext}` } }));
+    const finished = await actOnMatch(identity, match.id, { ...reply, intents: [] }, testEngine);
+    assert.equal(finished.status, "finished");
+    assert.equal(finished.currentStep, 1);
+    assert.equal(finished.inputTokens, 11);
+    assert.equal(finished.outputTokens, 7);
+    assert.ok(finished.totalDecisionMs > 0);
+    assertPrivateFieldsAbsent(finished);
+    await db.transaction(async (tx) => {
+      assert.equal(await finishMatchAndScore(tx, match.id, { status: "finished", result }), undefined);
+    });
+
+    const next = { method: "POST", credentials: bearer };
+    const responses = await Promise.all([call(`${runPath}/next`, 200, next), call(`${runPath}/next`, 200, next)]);
+    const [second, retry] = await Promise.all(responses.map((response) => response.json()));
+    assert.equal(second.match.id, retry.match.id);
+    assert.equal(second.match.runMatchIndex, 1);
+    assertPrivateFieldsAbsent(second);
+    const [storedSecond] = await db.select().from(matches).where(eq(matches.id, second.match.id));
+    assert.equal(storedSecond.seed, 1234568);
+    await actOnMatch(identity, second.match.id, { ...reply, intents: [], id: second.match.decisionId }, testEngine);
+    const completed = await (await call(`${runPath}/next`, 200, next)).json();
+    assert.equal(completed.run.status, "completed");
+    assert.equal(completed.run.completedMatches, 2);
+    assert.equal(completed.run.winRate, 1);
+    assert.equal(completed.run.totalInputTokens, 22);
+    assert.equal(completed.match, null);
+    assertPrivateFieldsAbsent(completed);
+
+    const leaderboard = `/api/v1/leaderboard?suiteId=${fixtureSuite}&category=algorithm&verificationTier=api_self_reported`;
+    const { entries } = await (await call(leaderboard, 200)).json();
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].bestRunId, run.id);
+    assertPrivateFieldsAbsent(entries);
+    const [completedRun] = await db.select().from(evalRuns).where(eq(evalRuns.id, run.id));
+    const [weaker] = await db.insert(evalRuns).values({
+      suiteId: fixtureSuite, userId: agent.userId, agentId: agent.id, totalMatches: 2,
+      status: "completed", compositeScore: 0,
+    }).returning();
+    await db.transaction((tx) => upsertLeaderboardEntry(tx, {
+      ...completedRun, id: weaker.id, compositeScore: 0, winRate: 0, avgBossDamageShare: 0, avgRoundsPassed: 0,
+    }, "algorithm"));
+    const [best] = await db.select().from(leaderboardEntries).where(eq(leaderboardEntries.suiteId, fixtureSuite));
+    assert.equal(best.bestRunId, run.id);
+    await call(agentPath, 200, { method: "PATCH", credentials, body: { isPublic: false } });
+    assert.equal((await (await call(leaderboard, 200)).json()).entries.length, 0);
+
+    await call(`/api/tokens/${token.id}`, 404, { method: "DELETE", credentials: other });
+    await call(`/api/tokens/${token.id}`, 204, { method: "DELETE", credentials });
+    await call("/api/v1/me", 401, { credentials: bearer });
+    await call(`/api/agents/${sibling.agent.id}`, 204, { method: "DELETE", credentials });
+    await call("/api/v1/me", 401, { credentials: { bearer: siblingToken.plaintext } });
+    const [revoked] = await db.select().from(apiTokens).where(and(
+      eq(apiTokens.id, siblingToken.token.id), eq(apiTokens.agentId, sibling.agent.id),
+    ));
+    assert.ok(revoked.revokedAt);
+
+    console.log("Verified PostgreSQL 18, 11 tables, 3 official suites, session and bearer APIs, match limits, seed privacy, settlement and leaderboard.");
+  } finally {
+    try {
+      await db.transaction(async (tx) => {
+        await tx.delete(users).where(inArray(users.email, emails));
+        await tx.delete(evalSuites).where(eq(evalSuites.id, fixtureSuite));
+      });
+      assert.equal((await db.select().from(agents).where(eq(agents.slug, fixtureSuite))).length, 0);
+      console.log("Removed verification records.");
+    } finally {
+      await getPool().end();
+    }
+  }
+}
+
+void main();
