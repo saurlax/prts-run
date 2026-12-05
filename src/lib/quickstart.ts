@@ -1,3 +1,9 @@
+export const prepBatchExample = {
+  v: "sp-ai/1", id: "ai-2",
+  intents: [{ t: "g.buy", slot: 0 }, { t: "g.buy", slot: 1 }, { t: "g.ready", ready: true }],
+  done: true,
+};
+
 export const quickstartSnippets = [
   {
     language: "cURL",

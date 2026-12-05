@@ -1,4 +1,4 @@
-import { and, asc, eq, lt, ne, sql } from "drizzle-orm";
+import { and, asc, eq, ne, sql } from "drizzle-orm";
 
 import { agents, evalRuns, leaderboardEntries, matches, type EvalRun, type Match } from "@/db/schema";
 import type { Transaction } from "@/lib/api-tokens";
@@ -11,6 +11,14 @@ type CompletedRun = EvalRun & {
   avgRoundsPassed: number;
 };
 
+export const maxArenaScore = 1000;
+
+export function arenaScore(winRate: number, avgBossDamageShare: number, avgRoundsPassed: number) {
+  const clamp = (value: number) => Math.min(1, Math.max(0, value));
+  const points = clamp(winRate) * 600 + clamp(avgBossDamageShare) * 250 + clamp(avgRoundsPassed / 15) * 150;
+  return Math.round(points * 100) / 100;
+}
+
 export async function upsertLeaderboardEntry(tx: Transaction, run: CompletedRun, category: string) {
   const { suiteId, agentId, verificationTier, compositeScore, winRate,
     avgBossDamageShare, avgRoundsPassed, avgDecisionMs } = run;
@@ -21,7 +29,9 @@ export async function upsertLeaderboardEntry(tx: Transaction, run: CompletedRun,
     .onConflictDoUpdate({
       target: [leaderboardEntries.suiteId, leaderboardEntries.agentId, leaderboardEntries.verificationTier],
       set: metrics,
-      setWhere: lt(leaderboardEntries.compositeScore, compositeScore),
+      setWhere: sql`(${leaderboardEntries.compositeScore}, ${leaderboardEntries.winRate},
+        ${leaderboardEntries.avgBossDamageShare}, ${leaderboardEntries.avgRoundsPassed})
+        < (${compositeScore}, ${winRate}, ${avgBossDamageShare}, ${avgRoundsPassed})`,
     });
 }
 
@@ -76,10 +86,7 @@ export async function finishMatchAndScore(tx: Transaction, id: string, outcome: 
     return match;
   }
 
-  // Higher-order digits encode win rate, then boss damage share, then rounds passed.
-  const compositeScore = Math.round(winRate * 1_000_000) * 10_001_000 +
-    Math.round(Math.min(1, Math.max(0, avgBossDamageShare)) * 10_000) * 1_000 +
-    Math.min(999, Math.max(0, Math.round(avgRoundsPassed * 10)));
+  const compositeScore = arenaScore(winRate, avgBossDamageShare, avgRoundsPassed);
   await tx.update(evalRuns).set({ ...metrics, compositeScore, status: "completed", completedAt: now })
     .where(eq(evalRuns.id, run.id));
 
@@ -89,5 +96,7 @@ export async function finishMatchAndScore(tx: Transaction, id: string, outcome: 
 }
 
 export function leaderboardOrder() {
-  return sql`${leaderboardEntries.compositeScore} desc, ${leaderboardEntries.id} asc`;
+  return sql`${leaderboardEntries.compositeScore} desc, ${leaderboardEntries.winRate} desc,
+    ${leaderboardEntries.avgBossDamageShare} desc, ${leaderboardEntries.avgRoundsPassed} desc,
+    ${leaderboardEntries.id} asc`;
 }

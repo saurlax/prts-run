@@ -44,7 +44,10 @@ export type EngineObservation = Record<string, unknown> & {
   v: "sp-ai/1";
   id: string;
   knowledgeVersion: string;
-  context: { round: number; phase: string; kind: string; remaining: number };
+  context: {
+    round: number; phase: string; kind: string; remaining: number;
+    deadline: number; stepTimeoutMs?: number;
+  };
 };
 
 type EngineStart = {
@@ -94,11 +97,15 @@ async function engineRequest<T>(path: string, method = "GET", body?: unknown): P
   return payload as T;
 }
 
+type KnowledgePack = Record<string, unknown> & { version: string };
+const knowledgeTtlMs = 10 * 60_000;
+const knowledgeCache = new Map<string, { result: Promise<KnowledgePack>; expiresAt: number }>();
+
 export const evalEngine = {
-  start(match: Match, includeDigest: boolean, maxIntents: number) {
+  start(match: Match, includeDigest: boolean, maxIntents: number, stepTimeoutMs: number) {
     return engineRequest<EngineStart>("sessions", "POST", {
       sessionId: match.id, gameVersion: match.gameVersion, mode: match.gameMode, difficulty: match.difficulty,
-      seed: match.seed, protocolMode: match.protocolMode, includeDigest, maxIntents,
+      seed: match.seed, protocolMode: match.protocolMode, includeDigest, maxIntents, stepTimeoutMs,
     });
   },
   advance(id: string, reply: EvalReply) {
@@ -115,6 +122,21 @@ export const evalEngine = {
   },
   knowledge(version: string, mode: string, difficulty: string) {
     const query = new URLSearchParams({ mode, difficulty });
-    return engineRequest<Record<string, unknown>>(`versions/${encodeURIComponent(version)}/knowledge?${query}`);
+    const path = `versions/${encodeURIComponent(version)}/knowledge?${query}`;
+    const cached = knowledgeCache.get(path);
+    if (cached && cached.expiresAt > Date.now()) return cached.result;
+
+    const entry = {
+      expiresAt: Infinity,
+      result: engineRequest<KnowledgePack>(path).then((pack) => {
+        entry.expiresAt = Date.now() + knowledgeTtlMs;
+        return pack;
+      }, (error) => {
+        knowledgeCache.delete(path);
+        throw error;
+      }),
+    };
+    knowledgeCache.set(path, entry);
+    return entry.result;
   },
 };

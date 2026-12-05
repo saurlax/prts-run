@@ -31,15 +31,17 @@ async function dispatch({ operation, sessionId, input, engineCommit }) {
   busy.add(sessionId);
   try {
     if (operation === 'create') {
-      const { mode = 'solo', difficulty = 'NORMAL', protocolMode = 'direct', seed, includeDigest = true, maxIntents = 64 } = input;
+      const { mode = 'solo', difficulty = 'NORMAL', protocolMode = 'direct', seed,
+        includeDigest = true, maxIntents = 64, stepTimeoutMs = 30_000 } = input;
       if (!Number.isInteger(seed) || seed < -(2 ** 31) || seed > 0xffffffff ||
           !['direct', 'plan'].includes(protocolMode) || typeof includeDigest !== 'boolean' ||
-          !Number.isInteger(maxIntents) || maxIntents < 1 || maxIntents > 256) {
+          !Number.isInteger(maxIntents) || maxIntents < 1 || maxIntents > 256 ||
+          !Number.isInteger(stepTimeoutMs) || stepTimeoutMs < 1 || stepTimeoutMs > 2 ** 31 - 1) {
         throw new EngineError(400, 'invalid_input', 'Invalid session settings.');
       }
       const modeId = modeFor(mode, difficulty);
       const session = new Session(sessionId, { gameVersion: toolVersion, mode, difficulty, modeId, seed,
-        protocolMode, includeDigest, maxIntents }, data, engineCommit);
+        protocolMode, includeDigest, maxIntents, stepTimeoutMs }, data, engineCommit);
       sessions.set(sessionId, session);
       return await session.start();
     }

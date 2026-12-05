@@ -70,7 +70,7 @@ export function listSuites() {
     isRanked: evalSuites.isRanked,
     isActive: evalSuites.isActive,
     createdAt: evalSuites.createdAt,
-  }).from(evalSuites).where(eq(evalSuites.isActive, true)).orderBy(evalSuites.id);
+  }).from(evalSuites).where(eq(evalSuites.isActive, true)).orderBy(desc(evalSuites.gameVersion), desc(evalSuites.id));
 }
 
 function matchOwner(identity: BearerIdentity) {
@@ -104,9 +104,11 @@ async function enforceMatchLimit(tx: Transaction, identity: BearerIdentity) {
 }
 
 async function startMatch(tx: Transaction, match: Match, includeDigest: boolean, limits: {
-  maxIntentsPerTurn: number; matchTimeoutMs: number;
+  maxIntentsPerTurn: number; stepTimeoutMs: number; matchTimeoutMs: number;
 }) {
-  const { observation, sessionId, engineCommit } = await evalEngine.start(match, includeDigest, limits.maxIntentsPerTurn);
+  const { observation, sessionId, engineCommit } = await evalEngine.start(
+    match, includeDigest, limits.maxIntentsPerTurn, limits.stepTimeoutMs,
+  );
   if (sessionId !== match.id) throw engineUnavailable();
   const [updated] = await tx.update(matches).set({
     currentRound: observation.context.round,

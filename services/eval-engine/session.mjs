@@ -99,7 +99,12 @@ export class Session {
       this.checkEngine();
       if (this.failure || this.summary) return;
       if (match.externalAI.inflight.size) {
-        this.observation = await transport.next();
+        const observation = await transport.next();
+        const { stepTimeoutMs } = this.settings;
+        this.observation = observation.context.deadline ? observation : {
+          ...observation,
+          context: { ...observation.context, deadline: Date.now() + stepTimeoutMs, stepTimeoutMs },
+        };
         return;
       }
       if (!scheduler.runNext()) break;
@@ -172,9 +177,11 @@ export class Session {
     } catch (error) {
       if (!(error instanceof EngineError) || error.status !== 422) throw error;
       // Upstream applies a batch sequentially. Rebuild accepted history so a rejected batch is atomic.
+      const observation = this.observation;
       this.dispose();
       await this.start();
       for (const action of this.actions) await this.apply(action);
+      this.observation = observation;
       throw error;
     }
     const { usage, note, ...action } = reply;

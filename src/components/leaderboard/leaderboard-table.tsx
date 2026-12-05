@@ -6,6 +6,7 @@ import { RelativeTime } from "@/components/prts/relative-time";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { arenaScore, maxArenaScore } from "@/lib/eval-scoring";
 import type { getPublicRanking } from "@/lib/terminal-data";
 
 const columns = [
@@ -24,7 +25,6 @@ function Tier({ value }: { value: string }) {
 type Entries = Awaited<ReturnType<typeof getPublicRanking>>;
 
 export function LeaderboardTable({ entries, caption, now }: { entries?: Entries; caption: string; now: number }) {
-  const maxScore = Math.max(0, ...(entries?.map((entry) => entry.compositeScore) ?? []));
   return (
     <div className="prts-panel prts-reveal overflow-x-auto overflow-y-hidden max-sm:[&_td]:px-2 max-sm:[&_th]:px-2 xl:overflow-visible [&>[data-slot=table-container]]:overflow-visible" data-ranking aria-busy={!entries || undefined} tabIndex={0} role="region" aria-label={caption}>
       <span className="prts-sweep" aria-hidden />
@@ -33,15 +33,16 @@ export function LeaderboardTable({ entries, caption, now }: { entries?: Entries;
       <Table>
         <TableCaption className="sr-only">{caption}</TableCaption>
         <TableHeader className="sticky top-0 z-10 xl:top-14">
-          <TableRow>{columns.map(([label, display], column) => <TableHead key={label} scope="col" className={cn("px-3", display, column >= 4 && "text-right")}>{label}</TableHead>)}</TableRow>
+          <TableRow>{columns.map(([label, display], column) => <TableHead key={label} scope="col" aria-label={label === "SCORE" ? "Arena Score" : undefined} className={cn("px-3", display, column >= 4 && "text-right")}>{label}</TableHead>)}</TableRow>
         </TableHeader>
         <TableBody>
           {entries ? entries.map((entry, index) => {
             const { agent } = entry;
+            const score = arenaScore(entry.winRate, entry.avgBossDamageShare, entry.avgRoundsPassed);
             const category = <Badge variant="outline">{agent.category.toUpperCase()}</Badge>;
             const tier = <Tier value={entry.verificationTier} />;
             const numbers = [
-              entry.compositeScore.toFixed(2), (entry.winRate * 100).toFixed(1),
+              score.toFixed(2), (entry.winRate * 100).toFixed(1),
               (entry.avgBossDamageShare * 100).toFixed(1), entry.avgRoundsPassed.toFixed(1),
               entry.avgDecisionMs === null ? <span key="unknown" className="text-muted-foreground">—</span> : `${Math.round(entry.avgDecisionMs)} ms`,
               <RelativeTime key="updated" date={entry.updatedAt} now={now} />,
@@ -63,7 +64,7 @@ export function LeaderboardTable({ entries, caption, now }: { entries?: Entries;
                 {numbers.map((value, column) => (
                   <TableCell key={columns[column + 4][0]} className={cn("px-3 py-1 text-right font-mono tabular-nums", columns[column + 4][1], column === 0 && "font-semibold", index === 0 && (column === 1 || column === 5) && "prts-halftone")}>
                     {value}
-                    {column === 0 && <div aria-hidden className={cn("prts-segbar mt-1 ml-auto w-11 sm:w-14", index === 0 && "[--_fill:var(--hazard)]")} style={{ "--v": maxScore ? Math.max(0, entry.compositeScore / maxScore) : 0 } as CSSProperties} />}
+                    {column === 0 && <div aria-hidden className={cn("prts-segbar mt-1 ml-auto w-11 sm:w-14", index === 0 && "[--_fill:var(--hazard)]")} style={{ "--v": score / maxArenaScore } as CSSProperties} />}
                   </TableCell>
                 ))}
               </TableRow>

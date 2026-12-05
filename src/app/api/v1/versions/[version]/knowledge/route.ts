@@ -16,8 +16,17 @@ export const GET = apiRoute(async (request: Request, context: { params: Promise<
   await authenticateBearerToken(request);
   const version = parseInput(z.string().min(1).max(160), (await context.params).version);
   const { mode, difficulty } = parseInput(query, Object.fromEntries(new URL(request.url).searchParams));
-  return json(await evalEngine.knowledge(version, mode, difficulty), 200, {
+  const pack = await evalEngine.knowledge(version, mode, difficulty);
+  const tag = `"${pack.version}"`;
+  const headers = {
+    ETag: `W/${tag}`,
     "Cache-Control": "private, max-age=3600",
-    Vary: "Authorization",
-  });
+    Vary: "Authorization, Accept-Encoding",
+  };
+  const condition = request.headers.get("If-None-Match");
+  const validators = condition?.match(/(?:W\/)?"[^"]*"/g);
+  if (condition?.trim() === "*" || validators?.some((validator) => validator.replace(/^W\//, "") === tag)) {
+    return new Response(null, { status: 304, headers });
+  }
+  return json(pack, 200, headers);
 });
