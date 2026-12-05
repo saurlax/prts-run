@@ -14,7 +14,7 @@ export function ThemeSwitcher() {
   const light = mounted && resolvedTheme === "light";
   const label = light ? "切换暗色主题" : "切换亮色主题";
   return (
-    <Button type="button" variant="ghost" size="icon" className="max-sm:w-11" aria-label={label} title={label}
+    <Button type="button" variant="ghost" size="icon" className="prts-header-action max-lg:min-w-11" aria-label={label} title={label}
       onClick={() => setTheme(light ? "dark" : "light")}>
       {light ? <Moon aria-hidden /> : <Sun aria-hidden />}
     </Button>

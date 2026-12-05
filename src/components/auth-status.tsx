@@ -6,15 +6,15 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { getOperator } from "@/lib/operator";
 
 export function AuthStatusSkeleton() {
-  return <Skeleton className="h-8 w-14 lg:w-24" aria-label="加载登录状态" aria-busy="true" />;
+  return <Skeleton className="prts-header-action w-14 lg:w-24" aria-label="加载登录状态" aria-busy="true" />;
 }
 
 export async function AuthStatus() {
   const operator = await getOperator();
   if (!operator) {
     return (
-      <Link href="/login" className={buttonVariants({ variant: "ghost", size: "sm" })}>
-        <span className="hidden lg:inline">GitHub&nbsp;</span>登录
+      <Link href="/login" className={buttonVariants({ variant: "ghost", size: "sm", className: "prts-header-action" })}>
+        <span className="leading-none [text-box:trim-both_text]"><span className="hidden lg:inline">GitHub&nbsp;</span>登录</span>
       </Link>
     );
   }
@@ -22,7 +22,7 @@ export async function AuthStatus() {
   const { name, image } = operator;
   return (
     <div className="flex items-center gap-1">
-      <Link href="/console" className="flex min-h-11 items-center gap-2 border px-2 hover:bg-muted lg:min-h-8" aria-label={`打开 ${name} 的控制台`}>
+      <Link href="/console" className="prts-header-action flex items-center justify-center gap-2 border px-2 hover:bg-muted max-lg:min-w-11" aria-label={`打开 ${name} 的控制台`}>
         {image ? (
           // OAuth providers supply arbitrary avatar hosts.
           // eslint-disable-next-line @next/next/no-img-element
