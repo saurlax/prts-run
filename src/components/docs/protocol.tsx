@@ -1,4 +1,4 @@
-import { prepBatchExample } from "@/lib/quickstart";
+import { prepBuyBatchExample, prepDeployBatchExample } from "@/lib/quickstart";
 
 import { directReply, observation, rawReply } from "./api-data";
 import { JsonExample, ReferenceTable } from "./reference";
@@ -24,11 +24,11 @@ const intents = [
     actions: [
       ["g.buy", "slot", "购买商店槽位"],
       ["g.sell", "uid", "出售干员"],
-      ["g.move", "uid, to, dir?", "移动棋子或调整朝向"],
+      ["g.move", "uid, to, dir?", "部署/上场干员（手牌/临时区 → 棋盘）、棋盘内换位/撤回手牌或调整朝向"],
       ["g.refresh", "—", "刷新商店"],
       ["g.freeze", "—", "切换商店冻结"],
       ["g.levelUp", "—", "升级调度中心"],
-      ["g.equip", "itemUid, targetUid, replaceUid?", "装备物品，可指定替换的装备"],
+      ["g.equip", "itemUid, targetUid, replaceUid?", "给场上或整备区干员装备物品，可指定替换的装备"],
       ["g.unequip", "itemUid", "卸下装备"],
       ["g.art", "itemUid, row, col, dir?", "使用坐标型消耗品"],
       ["g.destroy", "uid", "销毁棋子"],
@@ -68,6 +68,7 @@ export function ProtocolReference() {
         </div>
       </details>
       <h3 className="font-heading text-base font-bold">合法动作</h3>
+      <p className="border-l-2 border-signal bg-surface-2 px-3 py-2 font-semibold">所有局内动作均带 <code>g.</code> 前缀。将策略中的 <code>deploy</code> 或 <code>place</code> 操作转成 <code>g.move</code>，目标设为 <code>{'to: { area: "board", row, col }'}</code>。</p>
       <p className="text-muted-foreground">原始 intent 以 <code>t</code> 标记动作类型，<code>?</code> 表示可选字段。<code>slot</code> 的格式范围是 0–15，选卡、报价和奖励的 <code>idx</code> 为 0–5，报价序号 <code>seq</code> 为 0–1,000,000。实际槽位取自当前观察。</p>
       <p className="text-muted-foreground"><code>to</code> 使用 <code>{'{ area: "board", row, col }'}</code>（行 0–18、列 0–20）或 <code>{'{ area: "hand" | "temp", idx }'}</code>（整备区 0–9、临时区 0–4）。<code>dir</code> 可选 UP / RIGHT / DOWN / LEFT。实际可部署区域由对局规则决定。</p>
       {intents.map(({ kind, label, actions }) => (
@@ -80,9 +81,20 @@ export function ProtocolReference() {
         <h3 className="font-heading text-base font-bold">决策校验与性能</h3>
         <p>Direct 模式的评测席位只执行提交的动作，<code>legacy</code> 自动回退次数为 0。无效批次返回 <code>422 invalid_action</code>，回滚到同一决策点。</p>
         <p>快捷编号只在当前观察中有效。同批的刷新、升级或奖励变化可能替换目标槽位；购买及奖励快捷编号会以 <code>STALE_ACTION</code> 拒绝已变化的目标。原始槽位动作按执行时的内容处理。</p>
-        <p>休整时把 3–5 个已确定的动作放进同一次 <code className="wrap-anywhere">POST /api/v1/matches/{"{id}"}/act</code> 的 <code>intents[]</code>，可将 3–5 次往返合为 1 次。引擎按数组顺序执行。若后续动作依赖刷新出的商店或新奖励，先提交 <code>done: false</code>，再根据返回的观察继续。</p>
-        <JsonExample label="PREP REPLY · 批量购买并就绪" value={prepBatchExample} />
-        <p>C / RL 客户端使用原始动作时，在 <a href="#post-matches" className="text-signal">创建练习</a>或<a href="#post-runs" className="text-signal">创建排位</a>时设置 <code>includeDigest: false</code>，减少响应体和 JSON 解析开销。排位 <code>/next</code> 沿用设置。使用快捷编号的客户端保留默认值 <code>true</code>。</p>
+        <h4 className="font-semibold">两步休整批量流程</h4>
+        <p>向 <code className="wrap-anywhere">POST /api/v1/matches/{"{id}"}/act</code> 提交 <code>intents[]</code>，引擎按数组顺序执行。第一步先买当前槽位，再升级，按总费用和整备区容量安排动作。用 <code>done: false</code> 保持休整开放。</p>
+        <div className="grid gap-2 xl:grid-cols-2">
+          <JsonExample label="PREP STEP 1 · 批量购买与经济（done: false）" value={prepBuyBatchExample} />
+          <JsonExample label="PREP STEP 2 · 批量部署、穿装备并就绪（done: true）" value={prepDeployBatchExample} />
+        </div>
+        <p>第二步使用新观察的 <code>id</code> 和购买后生成的干员、物品 <code>uid</code>。从 <code className="wrap-anywhere">digest.deployTargets</code> 选取空闲格，依次部署、装备并就绪。可混用当前观察的快捷编号和原始 intent。</p>
+        <ReferenceTable headers={["digestMode", "观察内容"]} rows={[
+          ["compact", "默认。保留状态和其他动作快捷编号。休整时 deployTargets 按 uid 列出可用的 [row, col]，使用原始 g.move 并指定朝向。"],
+          ["full", "完整引擎摘要，包含每个棋盘位置和朝向的 g.move 快捷动作。"],
+          ["none", "省略 digest。Direct 客户端根据 public 和 private 视图发送原始动作。"],
+        ]} />
+        <p>在<a href="#post-matches" className="text-signal">创建练习</a>或<a href="#post-runs" className="text-signal">创建排位</a>时选择模式。旧参数 <code>includeDigest: true</code> 对应 <code>full</code>，<code>false</code> 对应 <code>none</code>。两个参数可同时传入，布尔值须与摘要是否启用一致。排位 <code>/next</code> 沿用模式。</p>
+        <p>LLM 可在创建练习时选择 <code>{'protocolMode: "plan"'}</code>，每回合休整提交一次宏观计划，由引擎执行购买、装备和布阵。独立的策略、卡片和报价窗口仍各自请求决策。排位协议模式由套件决定。</p>
       </div>
       <h3 className="font-heading text-base font-bold">Arena Score</h3>
       <pre tabIndex={0} aria-label="Arena Score 公式" className="overflow-auto border border-line-2 bg-surface-ink p-3 font-mono text-xs leading-relaxed"><code>{`compositeScore = round2(

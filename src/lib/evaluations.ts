@@ -11,16 +11,32 @@ import {
 } from "@/db/schema";
 import { ApiError } from "@/lib/api-response";
 import { lockBearerAgent, requireScope, type BearerIdentity, type Transaction } from "@/lib/api-tokens";
-import { engineUnavailable, evalEngine, type EngineObservation, type EvalReply } from "@/lib/eval-engine";
+import { DIGEST_MODES, engineUnavailable, evalEngine, type DigestMode, type EngineObservation, type EvalReply } from "@/lib/eval-engine";
 import { finishMatchAndScore, leaderboardOrder } from "@/lib/eval-scoring";
 
 const suiteId = z.string().trim().min(1).max(160);
 const practiceLimits = { maxIntentsPerTurn: 64, stepTimeoutMs: 30_000, matchTimeoutMs: 300_000 };
+const digestFields = {
+  digestMode: z.enum(DIGEST_MODES).optional(),
+  includeDigest: z.boolean().optional(),
+};
+
+function requestedDigestMode({ digestMode, includeDigest }: { digestMode?: DigestMode; includeDigest?: boolean }): DigestMode {
+  if (digestMode !== undefined && includeDigest !== undefined && includeDigest !== (digestMode !== "none")) {
+    throw new ApiError(400, "invalid_input", "digestMode and includeDigest must agree.");
+  }
+  return digestMode ?? (includeDigest === undefined ? "compact" : includeDigest ? "full" : "none");
+}
+
+function storedDigestMode(summaryJson: Match["summaryJson"]): DigestMode {
+  return DIGEST_MODES.find(mode => mode === summaryJson?.digestMode)
+    ?? (summaryJson?.includeDigest === false ? "none" : "full");
+}
 
 export const newRun = z.strictObject({
   suiteId,
   agentVersionTag: z.string().trim().min(1).max(160).optional(),
-  includeDigest: z.boolean().default(true),
+  ...digestFields,
 });
 
 export const newPracticeMatch = z.strictObject({
@@ -29,7 +45,7 @@ export const newPracticeMatch = z.strictObject({
   difficulty: z.enum(DIFFICULTIES).default("NORMAL"),
   protocolMode: z.enum(PROTOCOL_MODES).default("direct"),
   seed: z.int32().optional(),
-  includeDigest: z.boolean().default(true),
+  ...digestFields,
 });
 
 export const leaderboardQuery = z.strictObject({
@@ -77,11 +93,12 @@ function matchOwner(identity: BearerIdentity) {
   return { userId: identity.user.id, agentId: identity.agent.id, apiTokenId: identity.token.id };
 }
 
-function observationState(observation: EngineObservation, engineCommit: string, includeDigest: boolean, cachedTokens = 0) {
+function observationState(observation: EngineObservation, engineCommit: string, digestMode: DigestMode, cachedTokens = 0) {
   return sql`jsonb_build_object(
     'observation', ${JSON.stringify(observation)}::jsonb,
     'engineCommit', ${engineCommit}::text,
-    'includeDigest', ${includeDigest}::boolean,
+    'digestMode', ${digestMode}::text,
+    'includeDigest', ${digestMode !== "none"}::boolean,
     'cachedTokens', ${cachedTokens}::integer,
     'decisionOpenedAt', floor(extract(epoch from clock_timestamp()) * 1000)::bigint
   )`;
@@ -103,18 +120,18 @@ async function enforceMatchLimit(tx: Transaction, identity: BearerIdentity) {
   }
 }
 
-async function startMatch(tx: Transaction, match: Match, includeDigest: boolean, limits: {
+async function startMatch(tx: Transaction, match: Match, digestMode: DigestMode, limits: {
   maxIntentsPerTurn: number; stepTimeoutMs: number; matchTimeoutMs: number;
 }) {
   const { observation, sessionId, engineCommit } = await evalEngine.start(
-    match, includeDigest, limits.maxIntentsPerTurn, limits.stepTimeoutMs,
+    match, digestMode, limits.maxIntentsPerTurn, limits.stepTimeoutMs,
   );
   if (sessionId !== match.id) throw engineUnavailable();
   const [updated] = await tx.update(matches).set({
     currentRound: observation.context.round,
     currentPhase: observation.context.phase,
     expiresAt: sql`clock_timestamp() + ${limits.matchTimeoutMs} * interval '1 millisecond'`,
-    summaryJson: observationState(observation, engineCommit, includeDigest),
+    summaryJson: observationState(observation, engineCommit, digestMode),
   }).where(eq(matches.id, match.id)).returning();
   return { match: publicMatch(updated), observation };
 }
@@ -137,7 +154,7 @@ async function allocating<T>(work: (tx: Transaction, opened: (id: string) => voi
 
 async function allocateRankedMatch(
   tx: Transaction, identity: BearerIdentity, run: EvalRun, suite: EvalSuite, index: number,
-  includeDigest: boolean, opened: (id: string) => void,
+  digestMode: DigestMode, opened: (id: string) => void,
 ) {
   await enforceMatchLimit(tx, identity);
   const [match] = await tx.insert(matches).values({
@@ -152,10 +169,11 @@ async function allocateRankedMatch(
     seed: suite.seeds[index],
   }).returning();
   opened(match.id);
-  return startMatch(tx, match, includeDigest, suite);
+  return startMatch(tx, match, digestMode, suite);
 }
 
 export function createRun(identity: BearerIdentity, input: z.infer<typeof newRun>) {
+  const digestMode = requestedDigestMode(input);
   return allocating(async (tx, opened) => {
     await lockBearerAgent(tx, identity);
     const [suite] = await tx.select().from(evalSuites).where(and(
@@ -168,7 +186,7 @@ export function createRun(identity: BearerIdentity, input: z.infer<typeof newRun
       suiteId: input.suiteId, agentVersionTag: input.agentVersionTag,
       ...matchOwner(identity), totalMatches: suite.seeds.length,
     }).returning();
-    return { run, ...await allocateRankedMatch(tx, identity, run, suite, 0, input.includeDigest, opened) };
+    return { run, ...await allocateRankedMatch(tx, identity, run, suite, 0, digestMode, opened) };
   });
 }
 
@@ -213,23 +231,24 @@ export async function nextRankedMatch(identity: BearerIdentity, id: string) {
       throw new ApiError(409, "suite_changed", "The run can no longer allocate a suite seed.");
     }
     return { run, ...await allocateRankedMatch(tx, identity, run, suite, index,
-      latest.summaryJson?.includeDigest !== false, opened) };
+      storedDigestMode(latest.summaryJson), opened) };
   });
   if (expiredId) await evalEngine.release(expiredId);
   return result;
 }
 
 export function createPracticeMatch(identity: BearerIdentity, input: z.infer<typeof newPracticeMatch>) {
+  const { digestMode: requestedMode, includeDigest, ...settings } = input;
+  const digestMode = requestedDigestMode({ digestMode: requestedMode, includeDigest });
   return allocating(async (tx, opened) => {
     await lockBearerAgent(tx, identity);
     await enforceMatchLimit(tx, identity);
-    const { includeDigest, ...settings } = input;
     const [match] = await tx.insert(matches).values({
       ...settings, ...matchOwner(identity), kind: "practice",
       seed: settings.seed ?? randomInt(1, 2 ** 31),
     }).returning();
     opened(match.id);
-    return startMatch(tx, match, includeDigest, practiceLimits);
+    return startMatch(tx, match, digestMode, practiceLimits);
   });
 }
 
@@ -304,7 +323,7 @@ export async function actOnMatch(identity: BearerIdentity, id: string, reply: Ev
     if (step.done && (step.replay.engineCommit !== engineCommit || step.metrics.externalFallbacks !== 0)) {
       throw engineUnavailable();
     }
-    const includeDigest = match.summaryJson?.includeDigest !== false;
+    const digestMode = storedDigestMode(match.summaryJson);
 
     const [updated] = await tx.update(matches).set({
       currentStep: match.currentStep + 1,
@@ -314,8 +333,8 @@ export async function actOnMatch(identity: BearerIdentity, id: string, reply: Ev
       totalDecisionMs: match.totalDecisionMs + decisionLatency(match, receivedAt),
       inputTokens,
       outputTokens,
-      summaryJson: step.done ? { summary: step.summary, includeDigest, engineCommit, cachedTokens }
-        : observationState(step.observation, engineCommit, includeDigest, cachedTokens),
+      summaryJson: step.done ? { summary: step.summary, digestMode, includeDigest: digestMode !== "none", engineCommit, cachedTokens }
+        : observationState(step.observation, engineCommit, digestMode, cachedTokens),
     }).where(eq(matches.id, id)).returning();
 
     if (!step.done) return { done: false as const, match: publicMatch(updated), observation: step.observation };

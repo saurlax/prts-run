@@ -152,11 +152,18 @@ async function main() {
       id: fixtureSuite, name: "Verification", gameVersion: "act3autochess@V3_1_1",
       gameMode: "solo", difficulty: "ABYSS", seeds: [1234567, 1234568], stepTimeoutMs: 120_000,
     });
+    const invalidDigest = { digestMode: "none", includeDigest: true };
+    for (const [path, body] of [
+      ["/api/v1/matches", invalidDigest], ["/api/v1/eval-runs", { suiteId: fixtureSuite, ...invalidDigest }],
+    ] as const) {
+      const rejected = await call(path, 400, { method: "POST", credentials: bearer, body });
+      assert.equal((await rejected.json()).error.code, "invalid_input");
+    }
     const firstMatch = await (await call("/api/v1/eval-runs", 201, {
       method: "POST", credentials: bearer, body: { suiteId: fixtureSuite },
     })).json();
     const { run, match } = firstMatch;
-    assert.ok(firstMatch.observation.digest);
+    assert.match(firstMatch.observation.digest.actionScope, /Compact shortcuts/);
     assert.equal(firstMatch.observation.context.stepTimeoutMs, 120_000);
     assert.ok(firstMatch.observation.context.deadline > Date.now());
     assert.equal(run.agentId, agent.id);
@@ -164,6 +171,8 @@ async function main() {
     assertPrivateFieldsAbsent({ run, match });
     const [first] = await db.select().from(matches).where(eq(matches.id, match.id));
     assert.equal(first.seed, 1234567);
+    assert.equal(first.summaryJson?.digestMode, "compact");
+    assert.equal(first.summaryJson?.includeDigest, true);
     const runPath = `/api/v1/eval-runs/${run.id}`;
     const matchPath = `/api/v1/matches/${match.id}`;
     assertPrivateFieldsAbsent(await (await call(runPath, 200, { credentials: bearer })).json());
@@ -180,6 +189,24 @@ async function main() {
     assert.equal(practice.observation.context.stepTimeoutMs, 30_000);
     assert.ok(practice.observation.context.deadline > Date.now());
     await call("/api/v1/matches", 409, practiceOpts);
+    const expire = (id: string) => db.update(matches).set({ expiresAt: new Date(0) }).where(eq(matches.id, id));
+    await expire(practice.match.id);
+    await evalEngine.release(practice.match.id);
+    for (const [options, mode] of [
+      [{}, "compact"], [{ digestMode: "compact", includeDigest: true }, "compact"],
+      [{ digestMode: "full" }, "full"], [{ includeDigest: true }, "full"], [{ digestMode: "none" }, "none"],
+    ] as const) {
+      const { match, observation } = await (await call("/api/v1/matches", 201, {
+        ...practiceOpts, body: options,
+      })).json();
+      if (mode === "none") assert.equal(observation.digest, undefined);
+      else assert.match(observation.digest.actionScope, mode === "compact" ? /Compact shortcuts/ : /Current-state shortcuts/);
+      const [stored] = await db.select().from(matches).where(eq(matches.id, match.id));
+      assert.equal(stored.summaryJson?.digestMode, mode);
+      assert.equal(stored.summaryJson?.includeDigest, mode !== "none");
+      await expire(match.id);
+      await evalEngine.release(match.id);
+    }
 
     const narrow = await (await call(`${agentPath}/tokens`, 201, {
       method: "POST", credentials, body: { name: "Practice only", scopes: ["eval:practice"] },
@@ -213,6 +240,8 @@ async function main() {
     assertPrivateFieldsAbsent(second);
     const [storedSecond] = await db.select().from(matches).where(eq(matches.id, second.match.id));
     assert.equal(storedSecond.seed, 1234568);
+    assert.equal(storedSecond.summaryJson?.digestMode, "compact");
+    assert.match(second.observation.digest.actionScope, /Compact shortcuts/);
     const finishedSecond = await play(second);
     const completed = await (await call(`${runPath}/next`, 200, next)).json();
     assert.equal(completed.run.status, "completed");
@@ -241,19 +270,24 @@ async function main() {
     const [best] = await db.select().from(leaderboardEntries).where(eq(leaderboardEntries.suiteId, fixtureSuite));
     assert.equal(best.bestRunId, run.id);
 
-    const compact = await (await call("/api/v1/eval-runs", 201, {
-      method: "POST", credentials: bearer, body: { suiteId: fixtureSuite, includeDigest: false },
-    })).json();
-    assert.ok(!Object.hasOwn(compact.observation, "digest"));
-    const compactNext = `/api/v1/eval-runs/${compact.run.id}/next`;
-    const resumed = await (await call(compactNext, 200, next)).json();
-    assert.deepEqual(resumed.observation, compact.observation);
-    await db.update(matches).set({ expiresAt: new Date(0) }).where(eq(matches.id, compact.match.id));
-    const compactSecond = await (await call(compactNext, 200, next)).json();
-    assert.equal(compactSecond.match.runMatchIndex, 1);
-    assert.ok(!Object.hasOwn(compactSecond.observation, "digest"));
-    assert.equal(compactSecond.observation.context.stepTimeoutMs, 120_000);
-    assert.ok(compactSecond.observation.context.deadline > Date.now());
+    for (const options of [{}, { includeDigest: false }]) {
+      const initial = await (await call("/api/v1/eval-runs", 201, {
+        method: "POST", credentials: bearer, body: { suiteId: fixtureSuite, ...options },
+      })).json();
+      const nextPath = `/api/v1/eval-runs/${initial.run.id}/next`;
+      const resumed = await (await call(nextPath, 200, next)).json();
+      assert.deepEqual(resumed.observation, initial.observation);
+      await expire(initial.match.id);
+      const second = await (await call(nextPath, 200, next)).json();
+      assert.equal(second.match.runMatchIndex, 1);
+      if (options.includeDigest === false) assert.equal(second.observation.digest, undefined);
+      else assert.match(second.observation.digest.actionScope, /Compact shortcuts/);
+      assert.equal(second.observation.context.stepTimeoutMs, 120_000);
+      assert.ok(second.observation.context.deadline > Date.now());
+      const [timedOut] = await db.select().from(matches).where(eq(matches.id, initial.match.id));
+      assert.equal(timedOut.status, "timeout");
+      assert.equal(timedOut.summaryJson?.digestMode, options.includeDigest === false ? "none" : "compact");
+    }
 
     await call(agentPath, 200, { method: "PATCH", credentials, body: { isPublic: false } });
     assert.equal((await (await call(leaderboard, 200)).json()).entries.length, 0);

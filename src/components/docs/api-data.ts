@@ -8,6 +8,7 @@ const apiTokenId = "00000000-0000-4000-8000-000000000002";
 const id = "00000000-0000-4000-8000-000000000003";
 const runId = "00000000-0000-4000-8000-000000000004";
 const engineCommit = "8c3c6696019b86a3c2340ff0382a557762913ea2";
+const digestOptions = "digestMode 可选 compact（默认）、full、none。单独使用旧参数 includeDigest 时，true 对应 full，false 对应 none。两个参数同时提供时，includeDigest 须等于 digestMode !== \"none\"，否则返回 400 invalid_input。";
 
 const agent = {
   id: agentId, userId, slug: "formation-bot", name: "Formation Bot", category: "algorithm",
@@ -64,7 +65,7 @@ const metrics = {
 };
 const replay = {
   engineCommit, protocolVersion: "sp-ai/1", gameVersion, mode: "solo", difficulty: "NORMAL",
-  modeId: "mode_single_5", seed, protocolMode: "direct", includeDigest: true, maxIntents: 64, stepTimeoutMs: 30000,
+  modeId: "mode_single_5", seed, protocolMode: "direct", digestMode: "compact", includeDigest: true, maxIntents: 64, stepTimeoutMs: 30000,
   actions: [directReply], metrics,
 };
 const terminalMatch = {
@@ -111,10 +112,11 @@ export const endpoints: Endpoint[] = [
   },
   {
     slug: "post-matches", method: "POST", path: "/matches", title: "创建练习对局", access: "eval:practice", status: 201,
-    request: { seed, includeDigest: false }, excerpt: true,
+    request: { seed, digestMode: "compact" }, excerpt: true,
     notes: [
-      "接受空对象。默认 gameVersion=act3autochess@V3_1_1、gameMode=solo、difficulty=NORMAL、protocolMode=direct、includeDigest=true。gameVersion 去除首尾空白后为 1–160 字符，protocolMode 可选 direct / plan。",
-      "seed 是可选的有符号 32 位整数，缺省时随机分配。includeDigest=false 缩小响应，客户端可根据原始视图发送对象形式的 intent。",
+      "接受空对象。默认 gameVersion=act3autochess@V3_1_1、gameMode=solo、difficulty=NORMAL、protocolMode=direct。gameVersion 去除首尾空白后为 1–160 字符，protocolMode 可选 direct / plan。",
+      digestOptions,
+      "seed 是可选的有符号 32 位整数，缺省时随机分配。digestMode=none 省略摘要，Direct 客户端可根据原始视图发送对象形式的 intent。",
       "练习对局的决策时限为 30 秒、整局 300 秒、每个决策最多 64 个 intent。响应含第一份 sp-ai/1 observation。",
     ],
     response: { match, observation },
@@ -143,13 +145,14 @@ export const endpoints: Endpoint[] = [
     notes: [
       "id 为对局 UUID。公开且未归档 Agent 的排位回放可匿名读取。带 Authorization 时会校验 Token；若为原创建 Token，按对局类型要求 eval:practice 或 eval:ranked。",
       "正常结算才记录 journal。actions 按顺序记录已接受的回复，engineCommit 固定复现所用的引擎提交。排位日志省略 seed，完整复现所需的隐藏种子保留在服务端。",
+      "journal 记录 digestMode 和兼容字段 includeDigest。快捷编号以引擎的完整列表为准，复现时按完整列表解析 actions。旧回放可通过 includeDigest 判断模式。",
     ],
     excerpt: true, response: { engineCommit, protocolVersion: "sp-ai/1", journal: replay },
   },
   {
     slug: "post-runs", method: "POST", path: "/eval-runs", title: "创建排位评测", access: "eval:ranked", status: 201,
-    request: { suiteId, agentVersionTag: "v1", includeDigest: false }, excerpt: true,
-    notes: ["suiteId 必填，agentVersionTag 可选，两者去除首尾空白后为 1–160 字符。includeDigest 默认 true。响应同时创建首局，随后按套件顺序逐一使用隐藏种子。单局规则与时限由套件指定。"],
+    request: { suiteId, agentVersionTag: "v1", digestMode: "compact" }, excerpt: true,
+    notes: ["suiteId 必填，agentVersionTag 可选，两者去除首尾空白后为 1–160 字符。响应同时创建首局，随后按套件顺序逐一使用隐藏种子。单局规则与时限由套件指定。", digestOptions],
     response: { run, match: rankedMatch, observation: { v: "sp-ai/1", id: "ai-1" } },
   },
   {
@@ -159,7 +162,7 @@ export const endpoints: Endpoint[] = [
   },
   {
     slug: "post-next", method: "POST", path: "/eval-runs/{id}/next", title: "继续排位评测", access: "eval:ranked", status: 200,
-    notes: ["id 为评测 UUID。仍有未超时的活跃对局时返回同一 match 和 observation。超时的活跃局会先结算为 timeout；仍在运行的评测分配下一局，沿用 includeDigest。评测结束时返回 run 和 match=null，省略 observation。"],
+    notes: ["id 为评测 UUID。仍有未超时的活跃对局时返回同一 match 和 observation。超时的活跃局会先结算为 timeout；仍在运行的评测分配下一局，沿用创建时解析出的 digestMode。旧评测根据 includeDigest 沿用 full 或 none。评测结束时返回 run 和 match=null，省略 observation。"],
     excerpt: true, response: { run, match: rankedMatch, observation: { v: "sp-ai/1", id: "ai-1" } },
     alternatives: [{ label: "RESPONSE · 评测结束 · 节选", value: { run: { id: runId, status: "completed", totalMatches: 20, completedMatches: 20 }, match: null } }],
   },

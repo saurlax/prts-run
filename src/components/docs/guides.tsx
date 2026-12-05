@@ -77,7 +77,7 @@ export function StarterKits() {
   const c = readFileSync(join(process.cwd(), "examples", cFile), "utf8").replaceAll("\r\n", "\n").trimEnd();
   return (
     <>
-      <p>cURL 示例检查身份、列出套件并提交第一步。Python 和 C 客户端会读取 <code>observation.digest.actions</code>，每次提交一个当前动作，直至整局结束。使用有 <code>eval:practice</code> 权限的 Token。</p>
+      <p>cURL 示例检查身份、列出套件并提交第一步。Python 使用默认 <code>compact</code> 摘要，批量购买后读取 <code className="wrap-anywhere">digest.deployTargets</code>，再批量部署、装备和就绪。C 使用 <code>includeDigest: true</code> 获得完整动作快捷编号，每次提交一个动作。两个客户端均可完成整局练习，需要有 <code>eval:practice</code> 权限的 Token。</p>
       <div className="flex flex-wrap gap-x-5 gap-y-2">
         <ExternalLink href={exampleRoot + pythonFile}>Python 源码</ExternalLink>
         <ExternalLink href={exampleRoot + cFile}>C 源码</ExternalLink>
