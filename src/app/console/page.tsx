@@ -19,6 +19,7 @@ export const metadata = { title: "开发者控制台" };
 async function ConsoleContent({ searchParams }: Pick<PageProps<"/console">, "searchParams">) {
   const user = await getOperator();
   if (!user) redirect("/login?next=/console");
+  const showEmail = !user.email.endsWith("@users.noreply.github.com");
   const [params, agents, suites, counts, now] = await Promise.all([searchParams, listAgents(user.id), listSuites(), getConsoleCounts(user.id), getRequestTime()]);
   const selected = agents.find(({ slug }) => slug === params.agent) ?? agents[0];
   const tokens = selected ? await listTokens(user.id, selected.id) : [];
@@ -30,7 +31,7 @@ async function ConsoleContent({ searchParams }: Pick<PageProps<"/console">, "sea
       <div className="prts-panel prts-panel--cut-sm mt-4 w-fit max-w-full space-y-1 border-l-3 border-l-primary px-4 py-2 sm:absolute sm:top-12 sm:right-6 sm:mt-0 sm:max-w-[42%]">
         <p className="prts-micro" aria-hidden>P1 · SEAT 01</p>
         <p className="prts-num break-all">@{user.name}</p>
-        <p className="break-all text-xs text-muted-foreground">{user.email}</p>
+        {showEmail && <p className="break-all text-xs text-muted-foreground">{user.email}</p>}
         <div className="lg:hidden"><SignOutButton /></div>
       </div>
       <TelemetryStrip items={consoleMetrics.map((label, index) => [label, metrics[index]])} />
