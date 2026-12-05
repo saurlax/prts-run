@@ -21,7 +21,7 @@ Expose the service through an HTTPS reverse proxy. Set `EVAL_ENGINE_SECRET` on t
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `EVAL_ENGINE_URL` | Unset | Next.js server origin for engine requests |
-| `EVAL_ENGINE_SECRET` | Unset | Shared credential for internal endpoints, accepted as Bearer or `X-Eval-Engine-Secret` |
+| `EVAL_ENGINE_SECRET` | Unset | Shared credential for internal endpoints, sent as `Authorization: Bearer <secret>` |
 | `EVAL_ENGINE_HOST` | `127.0.0.1` | Bind address for the engine service |
 | `EVAL_ENGINE_PORT` | `8787` | Listen port for the engine service |
 | `EVAL_ENGINE_IDLE_MS` | `300000` | Idle lifetime for active sessions and pending transition retries |

@@ -86,8 +86,7 @@ async function readJson(request) {
 function authenticate(request) {
   if (!secret.length) return;
   const authorization = request.headers.authorization;
-  const provided = authorization?.startsWith('Bearer ') ? authorization.slice(7) : request.headers['x-eval-engine-secret'];
-  const token = Buffer.from(typeof provided === 'string' ? provided : '');
+  const token = Buffer.from(authorization?.startsWith('Bearer ') ? authorization.slice(7) : '');
   if (secret.length !== token.length || !timingSafeEqual(secret, token)) {
     throw new EngineError(401, 'unauthorized', 'An engine secret is required.');
   }
