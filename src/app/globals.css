@@ -413,7 +413,7 @@
     transition: transform 240ms var(--ease-snap), width 240ms var(--ease-snap);
   }
   .prts-indicator > i, [data-slot="tabs-list"] .prts-indicator::before {
-    content: ""; position: absolute; bottom: -1px; left: 0; width: 6px; height: 6px; background: var(--hazard);
+    content: ""; position: absolute; bottom: 0; left: 0; width: 6px; height: 6px; background: var(--hazard); transform-origin: left bottom;
   }
   .prts-indicator[data-activation-direction]:not([data-activation-direction="none"])::before { animation: prts-latch 150ms var(--ease-snap); }
   .prts-filter-region[aria-busy="true"] .prts-indicator {
@@ -664,5 +664,7 @@
   .prts-seat::after { inset: 1px; }
   .prts-ranking-busy { position: absolute; display: none; inset: 0 var(--cut) auto 0; z-index: 11; }
   .prts-filter-region[aria-busy="true"] .prts-ranking-busy { display: block; }
-  [data-slot="table-header"] { background: var(--surface-ink) repeating-linear-gradient(90deg, var(--line-2) 0 1px, transparent 1px 8px) left bottom / 100% 3px no-repeat; }
+  [data-slot="table-header"], .prts-ranking-agent-head { background: var(--surface-ink) repeating-linear-gradient(90deg, var(--line-2) 0 1px, transparent 1px 8px) left bottom / 100% 3px no-repeat; }
+  .prts-ranking-agent-cell { background-color: var(--card); }
+  .prts-row:hover > .prts-ranking-agent-cell { background-color: color-mix(in oklab, var(--surface-3) 55%, var(--card)); }
 }
