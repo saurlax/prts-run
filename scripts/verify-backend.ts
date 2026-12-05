@@ -5,7 +5,7 @@ import { config } from "dotenv";
 import { and, eq, inArray } from "drizzle-orm";
 
 import { agents, apiTokens, evalRuns, evalSuites, leaderboardEntries, matches, users } from "../src/db/schema";
-import type { EvalEngine } from "../src/lib/eval-engine";
+import { playMatch } from "./engine-playback";
 
 config({ path: [".env.local", ".env"], quiet: true });
 
@@ -43,24 +43,9 @@ function assertPrivateFieldsAbsent(value: unknown) {
     "Response contains a private field.");
 }
 
-const result = {
-  victory: true, roundsPassed: 15, finalLp: 2, bossDamage: 100, bossPoolMax: 100,
-  bossDamageShare: 1, leaksTotal: 0, hiddenReached: false, hiddenCleared: false, endReason: "victory",
-};
-const testEngine: EvalEngine = {
-  async advance(match) {
-    return {
-      accepted: true, round: 15, phase: "finished",
-      state: { seed: match.seed },
-      result,
-    };
-  },
-};
-
 async function main() {
   const { db, getPool } = await import("../src/db");
-  const { authenticateBearerToken } = await import("../src/lib/api-tokens");
-  const { actOnMatch } = await import("../src/lib/evaluations");
+  const { evalEngine } = await import("../src/lib/eval-engine");
   const { finishMatchAndScore, upsertLeaderboardEntry } = await import("../src/lib/eval-scoring");
 
   try {
@@ -138,9 +123,10 @@ async function main() {
       id: fixtureSuite, name: "Verification", gameVersion: "act3autochess@V3_1_1",
       gameMode: "solo", difficulty: "ABYSS", seeds: [1234567, 1234568], stepTimeoutMs: 120_000,
     });
-    const { run, match } = await (await call("/api/v1/eval-runs", 201, {
+    const firstMatch = await (await call("/api/v1/eval-runs", 201, {
       method: "POST", credentials: bearer, body: { suiteId: fixtureSuite },
     })).json();
+    const { run, match } = firstMatch;
     assert.equal(run.agentId, agent.id);
     assert.equal(match.runMatchIndex, 0);
     assertPrivateFieldsAbsent({ run, match });
@@ -153,7 +139,7 @@ async function main() {
     const reply = { v: "sp-ai/1", id: match.decisionId, intents: [], done: true,
       usage: { inputTokens: 11, outputTokens: 7 } } as const;
     await call(`${matchPath}/act`, 400, { method: "POST", credentials: bearer, body: { ...reply, v: "invalid" } });
-    await call(`${matchPath}/act`, 503, { method: "POST", credentials: bearer, body: reply });
+    await call(`${matchPath}/act`, 422, { method: "POST", credentials: bearer, body: reply });
 
     const practiceOpts = { method: "POST", credentials: bearer, body: { seed: -42 } };
     const practice = await (await call("/api/v1/matches", 201, practiceOpts)).json();
@@ -175,16 +161,13 @@ async function main() {
     await call(runPath, 404, { credentials: { bearer: siblingToken.plaintext } });
     await call(matchPath, 404, { credentials: { bearer: siblingToken.plaintext } });
 
-    const identity = await authenticateBearerToken(new Request(base, { headers: { authorization: `Bearer ${plaintext}` } }));
-    const finished = await actOnMatch(identity, match.id, { ...reply, intents: [] }, testEngine);
-    assert.equal(finished.status, "finished");
-    assert.equal(finished.currentStep, 1);
-    assert.equal(finished.inputTokens, 11);
-    assert.equal(finished.outputTokens, 7);
-    assert.ok(finished.totalDecisionMs > 0);
+    const play = (initial: Parameters<typeof playMatch>[0]) => playMatch(initial, async (body) =>
+      (await call(`/api/v1/matches/${initial.match.id}/act`, 200, { method: "POST", credentials: bearer, body })).json());
+    const finished = await play(firstMatch);
+    assert.ok(finished.match.totalDecisionMs > 0);
     assertPrivateFieldsAbsent(finished);
     await db.transaction(async (tx) => {
-      assert.equal(await finishMatchAndScore(tx, match.id, { status: "finished", result }), undefined);
+      assert.equal(await finishMatchAndScore(tx, match.id, { status: "timeout" }), undefined);
     });
 
     const next = { method: "POST", credentials: bearer };
@@ -195,12 +178,12 @@ async function main() {
     assertPrivateFieldsAbsent(second);
     const [storedSecond] = await db.select().from(matches).where(eq(matches.id, second.match.id));
     assert.equal(storedSecond.seed, 1234568);
-    await actOnMatch(identity, second.match.id, { ...reply, intents: [], id: second.match.decisionId }, testEngine);
+    const finishedSecond = await play(second);
     const completed = await (await call(`${runPath}/next`, 200, next)).json();
     assert.equal(completed.run.status, "completed");
     assert.equal(completed.run.completedMatches, 2);
-    assert.equal(completed.run.winRate, 1);
-    assert.equal(completed.run.totalInputTokens, 22);
+    assert.equal(completed.run.winRate, 0);
+    assert.equal(completed.run.totalInputTokens, finished.match.inputTokens + finishedSecond.match.inputTokens);
     assert.equal(completed.match, null);
     assertPrivateFieldsAbsent(completed);
 
@@ -212,10 +195,10 @@ async function main() {
     const [completedRun] = await db.select().from(evalRuns).where(eq(evalRuns.id, run.id));
     const [weaker] = await db.insert(evalRuns).values({
       suiteId: fixtureSuite, userId: agent.userId, agentId: agent.id, totalMatches: 2,
-      status: "completed", compositeScore: 0,
+      status: "completed", compositeScore: -1,
     }).returning();
     await db.transaction((tx) => upsertLeaderboardEntry(tx, {
-      ...completedRun, id: weaker.id, compositeScore: 0, winRate: 0, avgBossDamageShare: 0, avgRoundsPassed: 0,
+      ...completedRun, id: weaker.id, compositeScore: -1, winRate: 0, avgBossDamageShare: 0, avgRoundsPassed: 0,
     }, "algorithm"));
     const [best] = await db.select().from(leaderboardEntries).where(eq(leaderboardEntries.suiteId, fixtureSuite));
     assert.equal(best.bestRunId, run.id);
@@ -235,10 +218,14 @@ async function main() {
     console.log("Verified PostgreSQL 18, 11 tables, 3 official suites, session and bearer APIs, match limits, seed privacy, settlement and leaderboard.");
   } finally {
     try {
+      const active = await db.select({ id: matches.id }).from(matches)
+        .innerJoin(users, eq(users.id, matches.userId))
+        .where(and(inArray(users.email, emails), eq(matches.status, "active")));
       await db.transaction(async (tx) => {
         await tx.delete(users).where(inArray(users.email, emails));
         await tx.delete(evalSuites).where(eq(evalSuites.id, fixtureSuite));
       });
+      await Promise.all(active.map(({ id }) => evalEngine.release(id)));
       assert.equal((await db.select().from(agents).where(eq(agents.slug, fixtureSuite))).length, 0);
       console.log("Removed verification records.");
     } finally {
