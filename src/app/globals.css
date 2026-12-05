@@ -458,13 +458,6 @@
   }
   .prts-header::after { content: ""; position: absolute; bottom: -2px; left: 0; width: 184px; height: 3px; pointer-events: none; background: var(--hazard-stripes) left / 64px 3px no-repeat, linear-gradient(90deg, var(--primary), transparent) right / 120px 1px no-repeat; }
   .prts-drawer { animation: prts-drawer 250ms var(--ease-snap) backwards; }
-  .prts-theme { position: relative; }
-  .prts-theme::after {
-    content: ""; position: absolute; pointer-events: none; bottom: -1px; left: 0; width: 50%; height: 2px;
-    transform: translateX(100%); transition: transform 240ms var(--ease-snap);
-    background: linear-gradient(var(--hazard) 0 0) left / 6px 2px no-repeat, var(--primary);
-  }
-  .dark .prts-theme::after { transform: none; }
   .prts-page-enter { animation: prts-screen-in 520ms var(--ease-out-expo) backwards; }
   .prts-hero-title { font-weight: 900; font-size: clamp(2.5rem, 4.2vw, 4.75rem); line-height: 1.08; letter-spacing: .02em; }
   .prts-clock { white-space: nowrap; }
@@ -561,22 +554,22 @@
   .prts-node-ping { color: var(--primary); animation-duration: 2.4s; animation-delay: calc(2.4s + var(--i) * .6s); }
   .prts-bond .prts-bond-flash { color: var(--mint); transform-origin: 21px 25px; animation: prts-ping 400ms var(--ease-snap); }
   .prts-board-enemy { fill: var(--alert); stroke: var(--background); stroke-width: 1.5; offset-anchor: 0 0; offset-rotate: 0deg; animation: prts-enemy 9s linear calc(2.4s - var(--i) * 4.5s) infinite; }
-  [data-prts-ready] .prts-board-units { animation: prts-fade 120ms linear 2.4s backwards; }
+  .prts-board-units { animation: prts-fade 120ms linear 2.4s backwards; }
   .prts-board-scan { opacity: 0; animation: prts-scan-wave 5s var(--ease-shutter) 2.4s infinite; }
   .prts-board-bond { bottom: 5%; left: 5%; display: flex; gap: 6px; align-items: center; }
   .prts-board-bond b { display: block; font-size: 12px; }
   .prts-bond { width: 44px; height: 44px; flex: none; }
   .prts-board-caption { bottom: 5%; right: 5%; color: var(--text-lo); font-size: 9px; letter-spacing: .13em; }
   .prts-board-wash { position: absolute; inset: 0; opacity: 0; mix-blend-mode: screen; pointer-events: none; background: radial-gradient(ellipse at 50% 45%, #96FFE159, transparent 70%); }
-  [data-prts-ready] [data-boot] .prts-board-grid path { stroke-dasharray: 1; animation: prts-trace 300ms var(--ease-snap) calc(var(--i) * 30ms) backwards; }
-  [data-prts-ready] [data-boot] .prts-board-tile { transform-box: fill-box; transform-origin: center; animation: prts-tile-in 250ms var(--ease-snap) calc(300ms + var(--i) * 25ms) backwards; }
-  [data-prts-ready] [data-boot] .prts-board-route-trace { animation: prts-route-trace 400ms var(--ease-snap) 900ms; }
-  [data-prts-ready] [data-boot] .prts-board-route { animation: prts-dash-flow 1.2s linear 2.4s infinite, prts-fade 140ms linear 1.25s backwards; }
-  [data-prts-ready] [data-boot] .prts-board-route-halo { animation: prts-fade 140ms linear 1.25s backwards; }
-  [data-prts-ready] [data-boot] .prts-cube { animation: prts-tear 160ms steps(1) 1300ms backwards; }
-  [data-prts-ready] [data-boot] .prts-board-node { animation: prts-tile-in 150ms var(--ease-snap) 1500ms backwards; }
-  [data-prts-ready] [data-boot] :is(.prts-board-hud,.prts-board-clock,.prts-board-bond) { animation: prts-hud-in 250ms var(--ease-snap) 1700ms backwards; }
-  [data-prts-ready] [data-boot] .prts-board-wash { animation: prts-wash 500ms var(--ease-snap) 1900ms; }
+  [data-boot] .prts-board-grid path { stroke-dasharray: 1; animation: prts-trace 300ms var(--ease-snap) calc(var(--i) * 30ms) backwards; }
+  [data-boot] .prts-board-tile { transform-box: fill-box; transform-origin: center; animation: prts-tile-in 250ms var(--ease-snap) calc(300ms + var(--i) * 25ms) backwards; }
+  [data-boot] .prts-board-route-trace { animation: prts-route-trace 400ms var(--ease-snap) 900ms; }
+  [data-boot] .prts-board-route { animation: prts-dash-flow 1.2s linear 2.4s infinite, prts-fade 140ms linear 1.25s backwards; }
+  [data-boot] .prts-board-route-halo { animation: prts-fade 140ms linear 1.25s backwards; }
+  [data-boot] .prts-cube { animation: prts-tear 160ms steps(1) 1300ms backwards; }
+  [data-boot] .prts-board-node { animation: prts-tile-in 150ms var(--ease-snap) 1500ms backwards; }
+  [data-boot] :is(.prts-board-hud,.prts-board-clock,.prts-board-bond) { animation: prts-hud-in 250ms var(--ease-snap) 1700ms backwards; }
+  [data-boot] .prts-board-wash { animation: prts-wash 500ms var(--ease-snap) 1900ms; }
   .prts-board-clock .prts-seg-display { animation: prts-seg-flicker 170ms steps(1); }
   [data-paused] * { animation-play-state: paused !important; }
 
@@ -646,21 +639,17 @@
 @keyframes prts-steps { to { background-position: 19px 16px; } }
 @keyframes prts-drawer { from { clip-path: inset(0 0 0 100%); } to { clip-path: inset(0); } }
 
-html[data-motion="off"], html:not([data-prts-ready]) { --prts-motion-off: 1; }
 @media (prefers-reduced-motion: reduce) {
-  :root { --prts-motion-off: 1; }
   *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
-}
-@container style(--prts-motion-off: 1) {
   .prts-loop, .prts-loop::before, .prts-loop::after, .prts-reveal, .prts-sweep::before, .prts-row,
   .prts-page-enter, .prts-rook-row, .prts-phase-title, .prts-phase-shutter, .prts-drawer, .prts-error,
   .prts-btn::after, .prts-latch, .prts-board *, .prts-indicator::before, .prts-dialog-line,
   .prts-indicator, .prts-filter-region[aria-busy="true"] .prts-indicator { animation: none !important; }
-  .prts-depth, .prts-board-floor, .prts-indicator, .prts-theme::after, .prts-segbar::before { transition: none; }
+  .prts-depth, .prts-board-floor, .prts-indicator, .prts-segbar::before { transition: none; }
   .prts-btn::before { transition: background-color 80ms var(--ease-snap), color 80ms var(--ease-snap) !important; }
   .prts-board-floor { will-change: auto !important; }
   .prts-btn:active, .prts-btn:hover [data-icon="inline-end"] { translate: none; }
-  .prts-dialog { animation: prts-fade 150ms ease-out backwards !important; animation-duration: 150ms !important; }
+  .prts-dialog { animation: none !important; }
   .prts-dialog[data-ending-style] { animation: none !important; opacity: 0; }
 }
 
