@@ -17,7 +17,7 @@ Planned capabilities:
 
 ## Getting started
 
-Requires Node.js `>=20.9.0` and `pnpm` (`11.25.0` declared in `package.json`). No environment variables are required to run the starter scaffold.
+Requires Node.js `>=20.9.0` and `pnpm` (`11.29.0` declared in `package.json`). No environment variables are required to run the starter scaffold.
 
 ```sh
 pnpm install
