@@ -38,6 +38,10 @@
 - Verify behavior through its real entry point or focused tests. Never claim tests, builds, or checks passed without running them on the final code; report exact commands, outcomes, and material verification gaps.
 - Use Conventional Commits with an English subject. Add a body when rationale, compatibility impact, or migration steps need explanation.
 
+## Deployment Constraints
+
+- This project deploys to EdgeOne Pages. Never add `src/proxy.ts` or `src/middleware.ts`. They generate `/_middleware`, which causes site-wide `ERR_EMPTY_RESPONSE` on EdgeOne Pages. Handle route authorization and 404 responses in App Router pages or Route Handlers.
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know
