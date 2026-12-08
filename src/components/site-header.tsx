@@ -14,12 +14,12 @@ export function SiteHeader() {
         <Link href="/" className="flex shrink-0 items-center gap-2 font-display text-sm font-bold tracking-[.22em] max-sm:gap-1.5 max-sm:text-xs max-sm:tracking-[.12em]" aria-label="PRTS.RUN 首页">
           <RookMark size="sm" className="max-[359px]:hidden" /><span>PRTS<span className="text-primary">.RUN</span><span aria-hidden className="prts-micro hidden lg:block">STRONGHOLD PROTOCOL ARENA</span></span>
         </Link>
-        <NavLinks />
+        <Suspense fallback={null}><NavLinks /></Suspense>
         <div className="ml-auto flex items-center gap-0.5 sm:gap-2">
           <span className="prts-header-action prts-micro hidden items-center gap-2 xl:inline-flex"><i className="prts-live prts-loop" aria-hidden />ONLINE</span>
           <ThemeSwitcher />
           <Suspense fallback={<AuthStatusSkeleton />}><AuthStatus /></Suspense>
-          <MobileMenu />
+          <Suspense fallback={null}><MobileMenu /></Suspense>
         </div>
       </div>
     </header>

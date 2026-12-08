@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import type { Match } from "@/db/schema";
 import { ApiError } from "@/lib/api-response";
+import type { EngineSpectatorState, SpectatorViews } from "@/lib/match-frames";
 
 export const DIGEST_MODES = ["compact", "full", "none"] as const;
 export type DigestMode = (typeof DIGEST_MODES)[number];
@@ -43,7 +44,7 @@ export type MatchResult = Pick<Match,
   "bossDamageShare" | "leaksTotal" | "hiddenReached" | "hiddenCleared" | "endReason"
 >;
 
-export type EngineObservation = Record<string, unknown> & {
+export type EngineObservation = Record<string, unknown> & SpectatorViews & {
   v: "sp-ai/1";
   id: string;
   knowledgeVersion: string;
@@ -58,13 +59,17 @@ type EngineStart = {
   engineCommit: string;
   knowledgeVersion: string;
   observation: EngineObservation;
+  spectator?: EngineSpectatorState;
 };
 
-type EngineMetrics = Omit<MatchResult, "finalLp"> & { finalLP: number; externalFallbacks: number };
+export type EngineMetrics = Omit<MatchResult, "finalLp"> & { finalLP: number; externalFallbacks: number };
+export type EngineSummary = Record<string, unknown> & {
+  round: number; reason: string; victory: boolean; durationMs: number; stageId: string | null;
+};
 
 export type EngineStep =
-  | { done: false; observation: EngineObservation }
-  | { done: true; summary: Record<string, unknown> & { round: number }; metrics: EngineMetrics; replay: Record<string, unknown> & {
+  | { done: false; observation: EngineObservation; spectator?: EngineSpectatorState }
+  | { done: true; summary: EngineSummary; metrics: EngineMetrics; spectator?: EngineSpectatorState & SpectatorViews; replay: Record<string, unknown> & {
       engineCommit: string; protocolVersion: "sp-ai/1";
     } };
 

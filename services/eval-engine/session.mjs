@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { Match } from '../../engine/stronghold-protocol/server/match/Match.js';
 import { AI_ACTIONS, validAIReply } from '../../engine/stronghold-protocol/server/match/externalAI.js';
 import { validPlan, validUsage, validNote } from '../../engine/stronghold-protocol/server/match/aiPlan.js';
+import { buildDeployMap, parseKey } from '../../engine/stronghold-protocol/server/match/board.js';
 import { VirtualScheduler } from '../../engine/stronghold-protocol/server/match/scheduler.js';
 import { C2S, DIRS, validateC2S } from '../../engine/stronghold-protocol/shared/protocol.js';
 import { EngineError } from './protocol.mjs';
@@ -11,6 +12,18 @@ const invalid = (message, details) => new EngineError(422, 'invalid_action', mes
 const maxSteps = 4096;
 const forbidden = () => { throw new Error('Evaluated seat attempted a built-in decision'); };
 const compactActionScope = 'Compact shortcuts (board g.move shortcuts omitted; use digest.deployTargets with raw { t: "g.move", uid, to: { area: "board", row, col }, dir } to deploy or move operators). IDs last only for this observation, and a buy/reward ID fails with STALE_ACTION once an earlier action changed its slot.';
+
+function gameplayIntent(intent) {
+  // The upstream decoder ignores extra fields. Carry only protocol-defined gameplay fields.
+  const fields = Object.keys(C2S[intent.t]).filter(key => key !== '$optional' && Object.hasOwn(intent, key));
+  const normalized = Object.fromEntries(fields.map(key => [key, intent[key]]));
+  if (intent.t === 'g.move') {
+    const { area, row, col, idx, dir } = intent.to;
+    normalized.to = area === 'board' ? { area, row, col } : { area, idx };
+    if (!normalized.dir && DIRS.includes(dir)) normalized.dir = dir;
+  }
+  return { t: intent.t, ...normalized };
+}
 
 export class Session {
   constructor(id, settings, data, engineCommit) {
@@ -76,7 +89,31 @@ export class Session {
     await this.advance();
     if (!this.observation) throw new Error('Match ended before its first decision');
     return { sessionId: this.id, engineCommit: this.engineCommit,
-      knowledgeVersion: external.knowledge.version, observation: this.view() };
+      knowledgeVersion: external.knowledge.version, observation: this.view(), spectator: this.spectatorView() };
+  }
+
+  spectatorView(includeBoard = false) {
+    const match = this.match;
+    const seat = match.order.find(player => player.seat === 0);
+    const deployField = match.deployFieldOf(seat);
+    const deployOverrides = [];
+    if (Object.keys(seat.deviceOverrides).length || Object.keys(seat.tileOverrides).length) {
+      const base = buildDeployMap(match.stage, { field: deployField });
+      const current = match.deployMapFor(seat, deployField);
+      for (const key of new Set([...base.keys(), ...current.keys()])) {
+        if (base.get(key) === current.get(key)) continue;
+        const [row, col] = parseKey(key);
+        deployOverrides.push({ row, col, deployable: current.get(key) ?? null });
+      }
+    }
+    return {
+      maxLp: seat.gd.startLp(seat.bandId),
+      deployField,
+      ...(deployOverrides.length ? { deployOverrides } : {}),
+      lastBattle: match.externalAI.battleFor(seat),
+      bossDamage: match.bossPool?.byPlayer.get(seat.playerId) ?? null,
+      ...(includeBoard ? { public: match.publicView(), private: seat.privateView() } : {}),
+    };
   }
 
   compactView() {
@@ -157,27 +194,24 @@ export class Session {
           (reply.plan.choice && (!choice || !['g.band', 'g.bandSkip', 'g.choice', 'g.offer', 'g.reward'].includes(choice.t)))) {
         throw invalid('The reply must contain a valid sp-ai/1 plan and an available choice.');
       }
-      return choiceId === undefined ? planReply : { ...planReply, plan: { ...reply.plan, choice: choiceId } };
+      return {
+        reply: choiceId === undefined ? planReply : { ...planReply, plan: { ...reply.plan, choice: choiceId } },
+        appliedIntents: choice ? [gameplayIntent(choice)] : [],
+      };
     }
     if (!validAIReply(reply, observation.id, observation.context.remaining)) throw invalid('Invalid sp-ai/1 reply for this decision.');
+    const appliedIntents = [];
     const intents = reply.intents.map((action, index) => {
       const actionId = typeof action === 'string' ? upstreamId(action) : undefined;
       const intent = typeof action === 'string' ? shortcuts.get(actionId) : action;
       if (validateC2S(intent) !== null || !AI_ACTIONS[observation.context.kind].includes(intent?.t)) {
         throw invalid('Invalid intent for this decision.', { index });
       }
-      if (typeof action === 'string') return actionId;
-      // The upstream decoder ignores extra fields. Persist just the gameplay fields.
-      const fields = Object.keys(C2S[intent.t]).filter(key => key !== '$optional' && Object.hasOwn(intent, key));
-      const normalized = Object.fromEntries(fields.map(key => [key, intent[key]]));
-      if (intent.t === 'g.move') {
-        const { area, row, col, idx, dir } = intent.to;
-        normalized.to = area === 'board' ? { area, row, col } : { area, idx };
-        if (!normalized.dir && DIRS.includes(dir)) normalized.dir = dir;
-      }
-      return { t: intent.t, ...normalized };
+      const normalized = gameplayIntent(intent);
+      appliedIntents.push(normalized);
+      return typeof action === 'string' ? actionId : normalized;
     });
-    return { ...reply, intents };
+    return { reply: { ...reply, intents }, appliedIntents };
   }
 
   async apply(reply) {
@@ -204,7 +238,9 @@ export class Session {
     if (this.last?.input.id === input?.id && isDeepStrictEqual(this.last.input, input)) return this.last.response;
     if (this.summary) throw new EngineError(409, 'match_ended', 'The match has ended.');
     if (this.actions.length >= maxSteps) throw new EngineError(410, 'session_expired', 'The match reached its decision limit.');
-    const reply = this.validate(input);
+    const { round: decisionRound, phase: decisionPhase, kind: decisionKind } = this.observation.context;
+    const { reply, appliedIntents } = this.validate(input);
+    const appliedAction = { decisionRound, decisionPhase, decisionKind, intents: appliedIntents };
     try {
       await this.apply(reply);
     } catch (error) {
@@ -223,7 +259,10 @@ export class Session {
     void usage;
     void note;
     this.actions.push(action);
-    const response = this.summary ? this.finish() : { done: false, observation: this.view() };
+    const response = this.summary ? this.finish() : {
+      done: false, observation: this.view(), spectator: this.spectatorView(),
+    };
+    response.spectator.appliedAction = appliedAction;
     this.last = { input, response };
     return response;
   }
@@ -240,9 +279,10 @@ export class Session {
       endReason: summary.reason, externalFallbacks: this.match.externalAI.metrics.fallbacks };
     const replay = { engineCommit: this.engineCommit, protocolVersion: 'sp-ai/1',
       ...this.settings, actions: this.actions, metrics };
+    const spectator = this.spectatorView(true);
     this.dispose();
     this.match = this.scheduler = this.transport = this.data = null;
-    return { done: true, summary, metrics, replay };
+    return { done: true, summary, metrics, replay, spectator };
   }
 
   dispose() {

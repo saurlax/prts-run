@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono, Oxanium } from "next/font/google";
+import { Suspense } from "react";
 
 import { PrtsBackdrop } from "@/components/fx/prts-backdrop";
 import { SiteFooter } from "@/components/site-footer";
@@ -27,7 +28,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           跳到主要内容
         </a>
         <ThemeProvider>
-          <PrtsBackdrop />
+          <Suspense fallback={null}><PrtsBackdrop /></Suspense>
           <SiteHeader />
           <main id="main" className="relative flex-1">{children}</main>
           <SiteFooter />

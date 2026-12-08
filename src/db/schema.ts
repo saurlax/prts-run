@@ -7,11 +7,14 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+
+import type { SpectatorFrame } from "@/lib/match-frames";
 
 export const AGENT_CATEGORIES = ["algorithm", "rl", "llm", "hybrid"] as const;
 export type AgentCategory = (typeof AGENT_CATEGORIES)[number];
@@ -358,6 +361,17 @@ export const matches = pgTable(
   ]
 );
 
+export const matchFrames = pgTable("match_frames", {
+  matchId: uuid("match_id").notNull().references(() => matches.id, { onDelete: "cascade" }),
+  step: integer("step").notNull(),
+  round: integer("round").notNull(),
+  phase: text("phase").notNull(),
+  decisionMs: integer("decision_ms"),
+  frameJson: jsonb("frame_json").$type<SpectatorFrame>().notNull(),
+  byteSize: integer("byte_size").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [primaryKey({ columns: [table.matchId, table.step] })]);
+
 export const matchReplays = pgTable("match_replays", {
   matchId: uuid("match_id")
     .primaryKey()
@@ -422,5 +436,6 @@ export type ApiToken = typeof apiTokens.$inferSelect;
 export type EvalSuite = typeof evalSuites.$inferSelect;
 export type EvalRun = typeof evalRuns.$inferSelect;
 export type Match = typeof matches.$inferSelect;
+export type MatchFrame = typeof matchFrames.$inferSelect;
 export type MatchReplay = typeof matchReplays.$inferSelect;
 export type LeaderboardEntry = typeof leaderboardEntries.$inferSelect;

@@ -62,7 +62,7 @@ async function main() {
     );
     assert.deepEqual(tables.rows.map(({ tablename }) => tablename), [
       "accounts", "agents", "api_tokens", "eval_runs", "eval_suites", "leaderboard_entries",
-      "match_replays", "matches", "sessions", "users", "verifications",
+      "match_frames", "match_replays", "matches", "sessions", "users", "verifications",
     ]);
     const binding = await getPool().query(`
       select a.attnotnull, c.confdeltype, c.confrelid = 'public.agents'::regclass as references_agents,

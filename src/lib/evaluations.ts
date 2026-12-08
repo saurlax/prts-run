@@ -6,13 +6,15 @@ import { z } from "zod";
 import { db } from "@/db";
 import {
   AGENT_CATEGORIES, DIFFICULTIES, GAME_MODES, PROTOCOL_MODES, VERIFICATION_TIERS,
-  agents, evalRuns, evalSuites, leaderboardEntries, matchReplays, matches,
+  agents, evalRuns, evalSuites, leaderboardEntries, matchFrames, matchReplays, matches,
   type EvalRun, type EvalSuite, type Match,
 } from "@/db/schema";
 import { ApiError } from "@/lib/api-response";
 import { lockBearerAgent, requireScope, type BearerIdentity, type Transaction } from "@/lib/api-tokens";
 import { DIGEST_MODES, engineUnavailable, evalEngine, type DigestMode, type EngineObservation, type EvalReply } from "@/lib/eval-engine";
 import { finishMatchAndScore, leaderboardOrder } from "@/lib/eval-scoring";
+import { extractSpectatorFrame, frameRecord, settleSpectatorFrame } from "@/lib/match-frames";
+import { isSpectatorTier, spectatorVisibility } from "@/lib/spectator-access";
 
 const suiteId = z.string().trim().min(1).max(160);
 const practiceLimits = { maxIntentsPerTurn: 64, stepTimeoutMs: 30_000, matchTimeoutMs: 300_000 };
@@ -56,12 +58,13 @@ export const leaderboardQuery = z.strictObject({
   offset: z.coerce.number().int().min(0).max(100_000).default(0),
 });
 
-export function publicMatch({ seed, summaryJson, ...match }: Match) {
+export function publicMatch({ seed, summaryJson, ...match }: Match, canSpectate = true) {
   const observation = summaryJson?.observation as EngineObservation | undefined;
   return {
     ...match,
-    ...(match.kind === "practice" ? { seed } : {}),
-    decisionId: match.status === "active" ? observation?.id ?? null : null,
+    ...(canSpectate ? {} : { currentStep: null, currentRound: null, currentPhase: null }),
+    ...(canSpectate && match.kind === "practice" ? { seed } : {}),
+    decisionId: canSpectate && match.status === "active" ? observation?.id ?? null : null,
   };
 }
 
@@ -123,7 +126,7 @@ async function enforceMatchLimit(tx: Transaction, identity: BearerIdentity) {
 async function startMatch(tx: Transaction, match: Match, digestMode: DigestMode, limits: {
   maxIntentsPerTurn: number; stepTimeoutMs: number; matchTimeoutMs: number;
 }) {
-  const { observation, sessionId, engineCommit } = await evalEngine.start(
+  const { observation, sessionId, engineCommit, spectator } = await evalEngine.start(
     match, digestMode, limits.maxIntentsPerTurn, limits.stepTimeoutMs,
   );
   if (sessionId !== match.id) throw engineUnavailable();
@@ -133,6 +136,8 @@ async function startMatch(tx: Transaction, match: Match, digestMode: DigestMode,
     expiresAt: sql`clock_timestamp() + ${limits.matchTimeoutMs} * interval '1 millisecond'`,
     summaryJson: observationState(observation, engineCommit, digestMode),
   }).where(eq(matches.id, match.id)).returning();
+  await tx.insert(matchFrames).values(frameRecord(match.id, extractSpectatorFrame(observation,
+    { step: 0, timestamp: new Date() }, spectator)));
   return { match: publicMatch(updated), observation };
 }
 
@@ -156,6 +161,7 @@ async function allocateRankedMatch(
   tx: Transaction, identity: BearerIdentity, run: EvalRun, suite: EvalSuite, index: number,
   digestMode: DigestMode, opened: (id: string) => void,
 ) {
+  requireSpectatorTier(run.verificationTier);
   await enforceMatchLimit(tx, identity);
   const [match] = await tx.insert(matches).values({
     ...matchOwner(identity),
@@ -202,7 +208,7 @@ export async function getRun(identity: BearerIdentity, id: string) {
   const run = await ownedRun(db, identity, id);
   const rows = await db.select().from(matches)
     .where(eq(matches.evalRunId, id)).orderBy(matches.runMatchIndex);
-  return { run, matches: rows.map(publicMatch) };
+  return { run, matches: rows.map(match => publicMatch(match, isSpectatorTier(run.verificationTier))) };
 }
 
 export async function nextRankedMatch(identity: BearerIdentity, id: string) {
@@ -211,6 +217,7 @@ export async function nextRankedMatch(identity: BearerIdentity, id: string) {
     await lockBearerAgent(tx, identity);
     let run = await ownedRun(tx, identity, id);
     if (run.status !== "running") return { run, match: null };
+    requireSpectatorTier(run.verificationTier);
 
     const [latest] = await tx.select().from(matches).where(eq(matches.evalRunId, id))
       .orderBy(desc(matches.runMatchIndex)).limit(1);
@@ -220,7 +227,7 @@ export async function nextRankedMatch(identity: BearerIdentity, id: string) {
       if (!decisionExpired(latest, receivedAt, suite.stepTimeoutMs)) {
         return { run, ...activeMatch(latest) };
       }
-      await finishMatchAndScore(tx, latest.id, { status: "timeout" });
+      await timeoutMatch(tx, latest);
       expiredId = latest.id;
       run = await ownedRun(tx, identity, id);
       if (run.status !== "running") return { run, match: null };
@@ -263,7 +270,12 @@ async function ownedMatch(conn: typeof db | Transaction, identity: BearerIdentit
 
 export async function getMatch(identity: BearerIdentity, id: string) {
   const match = await ownedMatch(db, identity, id);
-  return { match: publicMatch(match), ...(match.status === "active" && { observation: match.summaryJson?.observation }) };
+  const [run] = match.evalRunId
+    ? await db.select({ tier: evalRuns.verificationTier }).from(evalRuns).where(eq(evalRuns.id, match.evalRunId))
+    : [];
+  const canSpectate = isSpectatorTier(run?.tier ?? null);
+  return { match: publicMatch(match, canSpectate),
+    ...(canSpectate && match.status === "active" && { observation: match.summaryJson?.observation }) };
 }
 
 function decisionLatency(match: Match, receivedAt: number) {
@@ -273,6 +285,89 @@ function decisionLatency(match: Match, receivedAt: number) {
 
 function decisionExpired(match: Match, receivedAt: number, stepTimeoutMs: number) {
   return (match.expiresAt && match.expiresAt.getTime() <= receivedAt) || decisionLatency(match, receivedAt) > stepTimeoutMs;
+}
+
+function requireSpectatorTier(tier: string | null) {
+  if (!isSpectatorTier(tier)) throw new ApiError(403, "sandbox_verified", "Sandbox-verified trajectories are unavailable.");
+}
+
+async function timeoutMatch(tx: Transaction, match: Match) {
+  const [previous] = await tx.select({ frame: matchFrames.frameJson }).from(matchFrames)
+    .where(and(eq(matchFrames.matchId, match.id), eq(matchFrames.step, match.currentStep)));
+  const observation = (match.summaryJson?.observation ?? null) as EngineObservation | null;
+  const timestamp = new Date();
+  const step = match.currentStep + 1;
+  const frame = previous?.frame ?? (observation && extractSpectatorFrame(observation, { step: match.currentStep, timestamp }));
+  if (frame) {
+    const terminal = settleSpectatorFrame(frame, { step, timestamp, totals: {
+      inputTokens: match.inputTokens, outputTokens: match.outputTokens,
+      cachedTokens: Number(match.summaryJson?.cachedTokens ?? 0),
+    } }, { timeout: true, leaksTotal: observation?.private.stats.leaks });
+    await tx.insert(matchFrames).values(frameRecord(match.id, terminal));
+    await tx.update(matches).set({ currentStep: step, currentPhase: terminal.phase }).where(eq(matches.id, match.id));
+  }
+  return finishMatchAndScore(tx, match.id, { status: "timeout" });
+}
+
+type TimeoutScope = { matchId: string } | { runId: string }
+  | { rankedRuns: { agentId?: string; agentSlug?: string } } | { ownedAgentId: string };
+type TimeoutViewer = Parameters<typeof spectatorVisibility>[0];
+const clockMs = sql<number>`floor(extract(epoch from clock_timestamp()) * 1000)::double precision`;
+const stepTimeout = sql<number>`coalesce(${evalSuites.stepTimeoutMs}, ${practiceLimits.stepTimeoutMs}::integer)`;
+const decisionOpenMs = sql`case when jsonb_typeof(${matches.summaryJson}->'decisionOpenedAt') = 'number'
+  then (${matches.summaryJson}->>'decisionOpenedAt')::double precision
+  else extract(epoch from ${matches.startedAt}) * 1000 end`;
+
+function timeoutTarget(viewer: TimeoutViewer, scope: TimeoutScope) {
+  if ("matchId" in scope) return eq(matches.id, scope.matchId);
+  if ("ownedAgentId" in scope) {
+    return viewer ? and(eq(matches.agentId, scope.ownedAgentId), eq(matches.userId, viewer.id)) : sql`false`;
+  }
+  const visibleRun = and(eq(matches.agentId, evalRuns.agentId), spectatorVisibility(viewer, evalRuns.userId));
+  if ("runId" in scope) return and(eq(matches.evalRunId, scope.runId), visibleRun);
+  const { agentId, agentSlug } = scope.rankedRuns;
+  return and(visibleRun, eq(matches.kind, "ranked"),
+    agentId ? eq(evalRuns.agentId, agentId) : undefined,
+    agentSlug ? eq(agents.slug, agentSlug) : undefined);
+}
+
+// Read callers only settle matches they can see. Recheck visibility and the deadline after taking
+// the agent lock shared by act/next; the match row lock also covers practices with a deleted agent.
+export async function settleExpiredMatches(viewer: TimeoutViewer, scope: TimeoutScope, trajectoriesOnly = false) {
+  const visible = and(
+    eq(matches.status, "active"),
+    spectatorVisibility(viewer, matches.userId, eq(matches.kind, "ranked")),
+    timeoutTarget(viewer, scope),
+    trajectoriesOnly ? sql`${evalRuns.verificationTier} is distinct from 'sandbox_verified'` : undefined,
+  );
+  const candidates = await db.select({ id: matches.id, agentId: matches.agentId }).from(matches)
+    .leftJoin(agents, eq(agents.id, matches.agentId))
+    .leftJoin(evalRuns, eq(evalRuns.id, matches.evalRunId))
+    .leftJoin(evalSuites, eq(evalSuites.id, evalRuns.suiteId))
+    .where(and(visible, or(
+      sql`extract(epoch from ${matches.expiresAt}) * 1000 <= ${clockMs}`,
+      sql`${clockMs} - (${decisionOpenMs}) > ${stepTimeout}`,
+    )));
+
+  for (const candidate of candidates) {
+    const settled = await db.transaction(async tx => {
+      if (candidate.agentId) {
+        await tx.select({ id: agents.id }).from(agents).where(eq(agents.id, candidate.agentId)).for("update");
+      }
+      const [row] = await tx.select({
+        match: matches, tier: evalRuns.verificationTier, stepTimeout, nowMs: clockMs,
+      }).from(matches).leftJoin(agents, eq(agents.id, matches.agentId))
+        .leftJoin(evalRuns, eq(evalRuns.id, matches.evalRunId))
+        .leftJoin(evalSuites, eq(evalSuites.id, evalRuns.suiteId))
+        .where(and(visible, eq(matches.id, candidate.id),
+          candidate.agentId ? eq(matches.agentId, candidate.agentId) : isNull(matches.agentId)))
+        .for("update", { of: matches });
+      if (!row || !decisionExpired(row.match, row.nowMs, row.stepTimeout)) return;
+      return isSpectatorTier(row.tier) ? timeoutMatch(tx, row.match)
+        : finishMatchAndScore(tx, row.match.id, { status: "timeout" });
+    });
+    if (settled) await evalEngine.release(settled.id);
+  }
 }
 
 function replayView(kind: string, journal: Record<string, unknown>) {
@@ -288,25 +383,25 @@ export async function actOnMatch(identity: BearerIdentity, id: string, reply: Ev
     await lockBearerAgent(tx, identity);
     const match = await ownedMatch(tx, identity, id);
     if (match.status !== "active") throw new ApiError(409, "match_ended", "The match has ended.");
-    if (!process.env.EVAL_ENGINE_URL) throw engineUnavailable();
+    const [limits] = match.evalRunId
+      ? await tx.select({
+        stepTimeoutMs: evalSuites.stepTimeoutMs, maxIntentsPerTurn: evalSuites.maxIntentsPerTurn,
+        verificationTier: evalRuns.verificationTier,
+      }).from(evalRuns).innerJoin(evalSuites, eq(evalSuites.id, evalRuns.suiteId))
+        .where(eq(evalRuns.id, match.evalRunId))
+      : [{ ...practiceLimits, verificationTier: null }];
+    requireSpectatorTier(limits.verificationTier);
     const { observation } = activeMatch(match);
     if (reply.id !== observation.id) throw new ApiError(409, "stale_decision", "The decision ID is out of date.");
     if ((match.protocolMode === "direct") !== ("intents" in reply)) {
       throw new ApiError(400, "protocol_mode", "The reply does not match the protocol mode.");
     }
-
-    const [limits] = match.evalRunId
-      ? await tx.select({
-        stepTimeoutMs: evalSuites.stepTimeoutMs, maxIntentsPerTurn: evalSuites.maxIntentsPerTurn,
-      }).from(evalRuns).innerJoin(evalSuites, eq(evalSuites.id, evalRuns.suiteId))
-        .where(eq(evalRuns.id, match.evalRunId))
-      : [practiceLimits];
     if ("intents" in reply && reply.intents.length > limits.maxIntentsPerTurn) {
       throw new ApiError(400, "intent_limit", "The reply exceeds the intent limit.");
     }
     const receivedAt = await transactionTimeMs(tx);
     if (decisionExpired(match, receivedAt, limits.stepTimeoutMs)) {
-      const finished = await finishMatchAndScore(tx, id, { status: "timeout" });
+      const finished = await timeoutMatch(tx, match);
       return { done: true as const, match: publicMatch(finished!) };
     }
 
@@ -324,20 +419,34 @@ export async function actOnMatch(identity: BearerIdentity, id: string, reply: Ev
       throw engineUnavailable();
     }
     const digestMode = storedDigestMode(match.summaryJson);
+    const decisionMs = decisionLatency(match, receivedAt);
+    const { round: decisionRound, phase: decisionPhase, kind: decisionKind } = observation.context;
+    const frameInput = { step: match.currentStep + 1, timestamp: new Date(), decisionMs, reply,
+      decision: { decisionRound, decisionPhase, decisionKind },
+      totals: { inputTokens, outputTokens, cachedTokens } };
 
     const [updated] = await tx.update(matches).set({
       currentStep: match.currentStep + 1,
       currentRound: step.done ? step.summary.round : step.observation.context.round,
       currentPhase: step.done ? "RESULT" : step.observation.context.phase,
       totalCalls: match.totalCalls + 1,
-      totalDecisionMs: match.totalDecisionMs + decisionLatency(match, receivedAt),
+      totalDecisionMs: match.totalDecisionMs + decisionMs,
       inputTokens,
       outputTokens,
       summaryJson: step.done ? { summary: step.summary, digestMode, includeDigest: digestMode !== "none", engineCommit, cachedTokens }
         : observationState(step.observation, engineCommit, digestMode, cachedTokens),
     }).where(eq(matches.id, id)).returning();
 
-    if (!step.done) return { done: false as const, match: publicMatch(updated), observation: step.observation };
+    if (!step.done) {
+      await tx.insert(matchFrames).values(frameRecord(id, extractSpectatorFrame(step.observation, frameInput, step.spectator)));
+      return { done: false as const, match: publicMatch(updated), observation: step.observation };
+    }
+    const snapshot = step.spectator
+      ? { ...step.spectator, context: { round: step.summary.round, phase: "RESULT", kind: "result" } }
+      : observation;
+    const finalFrame = settleSpectatorFrame(extractSpectatorFrame(snapshot, frameInput, step.spectator),
+      frameInput, step);
+    await tx.insert(matchFrames).values(frameRecord(id, finalFrame));
     const { finalLP, externalFallbacks, ...stats } = step.metrics;
     void externalFallbacks;
     const finished = await finishMatchAndScore(tx, id, { status: "finished", result: { ...stats, finalLp: finalLP } });
@@ -351,14 +460,17 @@ export async function actOnMatch(identity: BearerIdentity, id: string, reply: Ev
 }
 
 export async function getReplay(id: string, identity?: BearerIdentity) {
-  const [row] = await db.select({ replay: matchReplays, kind: matches.kind, tokenId: matches.apiTokenId })
+  const [row] = await db.select({ replay: matchReplays, kind: matches.kind, tokenId: matches.apiTokenId,
+    verificationTier: evalRuns.verificationTier })
     .from(matchReplays).innerJoin(matches, eq(matches.id, matchReplays.matchId))
     .leftJoin(agents, eq(agents.id, matches.agentId))
+    .leftJoin(evalRuns, eq(evalRuns.id, matches.evalRunId))
     .where(and(eq(matches.id, id), eq(matches.status, "finished"), or(
       identity ? eq(matches.apiTokenId, identity.token.id) : undefined,
       and(eq(matches.kind, "ranked"), eq(agents.isPublic, true), isNull(agents.archivedAt)),
     )));
   if (!row) throw new ApiError(404, "replay_not_found", "Match replay not found.");
+  requireSpectatorTier(row.verificationTier);
   if (identity && row.tokenId === identity.token.id) {
     requireScope(identity.token, row.kind === "ranked" ? "eval:ranked" : "eval:practice");
   }
