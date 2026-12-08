@@ -668,3 +668,39 @@
   .prts-ranking-agent-cell { background-color: var(--card); }
   .prts-row:hover > .prts-ranking-agent-cell { background-color: color-mix(in oklab, var(--surface-3) 55%, var(--card)); }
 }
+
+/* Evaluation spectator (issue #12): tactical board, unit chips, playback scrubber. */
+@layer components {
+  .prts-spec-tile { stroke: var(--line-2); stroke-width: 1; }
+  .prts-spec-tile-ground { fill: var(--surface-3); }
+  .prts-spec-tile-high { fill: var(--surface-2); }
+  .prts-spec-tile-road { fill: color-mix(in oklab, var(--surface-3) 84%, var(--signal)); }
+  .prts-spec-tile-blocked { fill: var(--surface-ink); }
+  .prts-spec-tile-water { fill: color-mix(in oklab, var(--surface-ink) 72%, var(--signal)); }
+  .prts-spec-route { fill: none; stroke: var(--signal); stroke-width: 2; stroke-linejoin: round; stroke-dasharray: 10 6; animation: prts-dash-flow 1.2s linear infinite; }
+  .prts-spec-highlight { animation: prts-fade 250ms var(--ease-snap) backwards; }
+  .prts-spec-unit-pos { transition: transform var(--dur-base) var(--ease-snap); }
+  .prts-spec-unit { cursor: pointer; outline: none; transform-box: fill-box; transform-origin: center; animation: prts-tile-in 200ms var(--ease-snap) backwards; }
+  .prts-spec-unit[role="img"] { cursor: default; }
+  .prts-spec-unit-focus { stroke: var(--line-3); opacity: 0; transition: opacity var(--dur-fast) var(--ease-snap); }
+  .prts-spec-unit:hover .prts-spec-unit-focus { opacity: 1; }
+  .prts-spec-unit[data-selected] .prts-spec-unit-focus { opacity: 1; stroke: var(--primary); }
+  .prts-spec-unit:focus-visible .prts-spec-unit-focus { opacity: 1; stroke: var(--ring); }
+
+  .prts-scrub { --_fill: var(--primary); appearance: none; height: 20px; background: transparent; cursor: pointer; }
+  .prts-scrub::-webkit-slider-runnable-track {
+    height: 4px;
+    background: linear-gradient(var(--_fill) 0 0) 0 0 / calc(7px + var(--p, 0) * (100% - 14px)) 100% no-repeat, var(--line-2);
+  }
+  .prts-scrub::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -5px; rotate: 45deg; border: 2px solid var(--_fill); background: var(--surface-ink); }
+  .prts-scrub::-moz-range-track { height: 4px; background: var(--line-2); }
+  .prts-scrub::-moz-range-progress { height: 4px; background: var(--_fill); }
+  .prts-scrub::-moz-range-thumb { width: 10px; height: 10px; border-radius: 0; rotate: 45deg; border: 2px solid var(--_fill); background: var(--surface-ink); }
+  .prts-scrub:focus-visible { outline-offset: 4px; }
+  .prts-scrub:disabled { cursor: default; opacity: .5; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .prts-spec-unit-pos { transition: none; }
+    .prts-spec-route, .prts-spec-unit, .prts-spec-highlight { animation: none !important; }
+  }
+}

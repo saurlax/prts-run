@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { AgentList } from "@/components/console/agent-list";
 import { ConsoleSkeleton, consoleMetrics } from "@/components/console/console-skeleton";
 import { EnvSnippet } from "@/components/console/env-snippet";
+import { EvaluationHistory } from "@/components/console/evaluation-history";
 import { SuitesTable } from "@/components/console/suites-table";
 import { TokenTable } from "@/components/console/token-table";
 import { TelemetryStrip } from "@/components/leaderboard/telemetry-strip";
@@ -12,7 +13,7 @@ import { SignOutButton } from "@/components/sign-out-button";
 import { listAgents, listTokens } from "@/lib/console-agents";
 import { listSuites } from "@/lib/evaluations";
 import { getOperator } from "@/lib/operator";
-import { getConsoleCounts, getRequestTime } from "@/lib/terminal-data";
+import { getConsoleCounts, getRecentEvaluations, getRequestTime } from "@/lib/terminal-data";
 
 export const metadata = { title: "开发者控制台" };
 
@@ -22,7 +23,9 @@ async function ConsoleContent({ searchParams }: Pick<PageProps<"/console">, "sea
   const showEmail = !user.email.endsWith("@users.noreply.github.com");
   const [params, agents, suites, counts, now] = await Promise.all([searchParams, listAgents(user.id), listSuites(), getConsoleCounts(user.id), getRequestTime()]);
   const selected = agents.find(({ slug }) => slug === params.agent) ?? agents[0];
-  const tokens = selected ? await listTokens(user.id, selected.id) : [];
+  const [tokens, history] = selected
+    ? await Promise.all([listTokens(user.id, selected.id), getRecentEvaluations(user.id, selected.id)])
+    : [[], null];
   const apiUrl = new URL(process.env.BETTER_AUTH_URL || "https://prts.run").origin;
   const metrics = [agents.length, [...counts.tokenCounts.values()].reduce((sum, total) => sum + total, 0), counts.rankedRuns, suites.length];
 
@@ -39,6 +42,7 @@ async function ConsoleContent({ searchParams }: Pick<PageProps<"/console">, "sea
         <AgentList agents={agents} selectedId={selected?.id} tokenCounts={counts.tokenCounts} username={user.name} />
         <TokenTable key={selected?.id} agent={selected} tokens={tokens} username={user.name} apiUrl={apiUrl} now={now} />
       </div>
+      {selected && history && <EvaluationHistory {...history} agentSlug={selected.slug} now={now} />}
       <section className="mt-10">
         <SectionHeading kicker="EVAL SUITES" title="活跃评测套件" description="排名评测在全部种子上运行，成绩取最佳一次。" />
         <SuitesTable suites={suites} />

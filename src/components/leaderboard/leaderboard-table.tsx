@@ -1,5 +1,6 @@
 import { cn } from "cn";
 import { ShieldCheck } from "lucide-react";
+import Link from "next/link";
 import type { CSSProperties } from "react";
 
 import { RelativeTime } from "@/components/prts/relative-time";
@@ -54,10 +55,13 @@ export function LeaderboardTable({ entries, caption, now }: { entries?: Entries;
                   <span className={cn("prts-rank prts-num", index === 0 ? "prts-rank-lead" : index < 3 ? "border border-foreground" : "text-muted-foreground")}>{String(index + 1).padStart(2, "0")}</span>
                 </TableCell>
                 <TableCell className={cn("px-3 py-1", frozenAgentCell)}>
-                  <div className="max-w-32 truncate font-medium sm:max-w-64">{agent.name}</div>
-                  <div className="max-w-32 truncate font-mono text-[11px] text-muted-foreground sm:max-w-64">
-                    {entry.owner ? `@${entry.owner}/` : ""}{agent.slug}
-                  </div>
+                  <Link href={`/agents/${encodeURIComponent(agent.slug)}`}
+                    className="block w-fit max-w-32 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:max-w-64">
+                    <span className="block truncate font-medium">{agent.name}</span>
+                    <span className="block truncate font-mono text-[11px] text-muted-foreground">
+                      {entry.owner ? `@${entry.owner}/` : ""}{agent.slug}
+                    </span>
+                  </Link>
                 </TableCell>
                 <TableCell className="px-3 py-1"><Badge variant="outline">{agent.category.toUpperCase()}</Badge></TableCell>
                 <TableCell className="px-3 py-1"><Tier value={entry.verificationTier} /></TableCell>
