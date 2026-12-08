@@ -1,12 +1,12 @@
 import "server-only";
 
-import { and, count, countDistinct, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, count, countDistinct, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { cacheLife } from "next/cache";
 import { connection } from "next/server";
 
 import { db } from "@/db";
-import { agents, apiTokens, evalRuns, leaderboardEntries, users, type AgentCategory, type VerificationTier } from "@/db/schema";
-import { getLeaderboard, listSuites } from "@/lib/evaluations";
+import { agents, apiTokens, evalRuns, evalSuites, leaderboardEntries, matches, users, type AgentCategory, type VerificationTier } from "@/db/schema";
+import { getLeaderboard, listSuites, settleExpiredMatches } from "@/lib/evaluations";
 
 export async function getPublicSuites() {
   "use cache";
@@ -54,4 +54,20 @@ export async function getConsoleCounts(userId: string) {
 export async function getRequestTime() {
   await connection();
   return Date.now();
+}
+
+export async function getRecentEvaluations(userId: string, agentId: string) {
+  await settleExpiredMatches({ id: userId }, { ownedAgentId: agentId });
+  const [runs, practices] = await Promise.all([
+    db.select({ id: evalRuns.id, suite: evalSuites.name, status: evalRuns.status,
+      completedMatches: evalRuns.completedMatches, totalMatches: evalRuns.totalMatches, startedAt: evalRuns.startedAt })
+      .from(evalRuns).innerJoin(evalSuites, eq(evalSuites.id, evalRuns.suiteId))
+      .where(and(eq(evalRuns.userId, userId), eq(evalRuns.agentId, agentId)))
+      .orderBy(desc(evalRuns.startedAt), desc(evalRuns.id)).limit(6),
+    db.select({ id: matches.id, status: matches.status, difficulty: matches.difficulty, victory: matches.victory,
+      endReason: matches.endReason, gameMode: matches.gameMode, startedAt: matches.startedAt })
+      .from(matches).where(and(eq(matches.userId, userId), eq(matches.agentId, agentId), eq(matches.kind, "practice")))
+      .orderBy(desc(matches.startedAt), desc(matches.id)).limit(6),
+  ]);
+  return { runs, practices };
 }

@@ -1,6 +1,7 @@
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 
+import { safeHttpUrl } from "@/components/spectator/format";
 import { db } from "@/db";
 import { AGENT_CATEGORIES, API_TOKEN_SCOPES, agents, apiTokens, leaderboardEntries } from "@/db/schema";
 import { ApiError } from "@/lib/api-response";
@@ -13,7 +14,8 @@ const agentFields = {
   description: z.string().trim().max(4000).nullish(),
   language: z.string().trim().min(1).max(80).nullish(),
   modelName: z.string().trim().min(1).max(160).nullish(),
-  repoUrl: z.url({ protocol: /^https?$/ }).max(2048).nullish(),
+  repoUrl: z.string().max(2048).refine(value => safeHttpUrl(value) !== null,
+    "Repository URL must use HTTP(S) and contain no credentials.").nullish(),
   isPublic: z.boolean().optional(),
 };
 
