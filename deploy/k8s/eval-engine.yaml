@@ -20,8 +20,6 @@ spec:
       labels:
         app: eval-engine
     spec:
-      nodeSelector:
-        kubernetes.io/hostname: qcloud-tokyo-k3s
       automountServiceAccountToken: false
       initContainers:
         - name: checkout
